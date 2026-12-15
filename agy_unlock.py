@@ -28,7 +28,7 @@ from pathlib import Path
 from typing import Optional
 
 APP_NAME = "Agy Unlock"
-APP_VERSION = "1.1.0"
+APP_VERSION = "1.1.1"
 FIELD_FROM = b"ineligible"
 FIELD_TO = b"inexigible"
 DEFAULT_PROXY_HOST = "127.0.0.1"
@@ -77,28 +77,25 @@ def _resource_path(rel: str) -> Optional[Path]:
     return None
 
 
+def _legacy_local_settings_path() -> Path:
+    if getattr(sys, "frozen", False):
+        return Path(sys.executable).resolve().with_name(SETTINGS_FILE_NAME)
+    return Path(__file__).resolve().with_name(SETTINGS_FILE_NAME)
+
+
 def settings_path() -> Path:
     env = os.environ.get("AGY_UNLOCK_SETTINGS")
     if env:
         return Path(env).expanduser()
-    if getattr(sys, "frozen", False):
-        exe_dir = Path(sys.executable).resolve().parent
-        if sys.platform == "darwin":
-            return Path.home() / "Library" / "Application Support" / "AgyUnlock" / SETTINGS_FILE_NAME
-        if sys.platform == "win32":
-            portable = exe_dir / SETTINGS_FILE_NAME
-            if portable.is_file() or _is_dir_writable(exe_dir):
-                return portable
-            local_app = os.environ.get("LOCALAPPDATA")
-            base = Path(local_app) if local_app else (Path.home() / "AppData" / "Local")
-            return base / "AgyUnlock" / SETTINGS_FILE_NAME
-        portable = exe_dir / SETTINGS_FILE_NAME
-        if portable.is_file() or _is_dir_writable(exe_dir):
-            return portable
-        xdg = os.environ.get("XDG_CONFIG_HOME")
-        base = Path(xdg) if xdg else (Path.home() / ".config")
-        return base / "agy-unlock" / SETTINGS_FILE_NAME
-    return Path(__file__).resolve().with_name(SETTINGS_FILE_NAME)
+    if sys.platform == "darwin":
+        return Path.home() / "Library" / "Application Support" / "AgyUnlock" / SETTINGS_FILE_NAME
+    if sys.platform == "win32":
+        local_app = os.environ.get("LOCALAPPDATA")
+        base = Path(local_app) if local_app else (Path.home() / "AppData" / "Local")
+        return base / "AgyUnlock" / SETTINGS_FILE_NAME
+    xdg = os.environ.get("XDG_CONFIG_HOME")
+    base = Path(xdg) if xdg else (Path.home() / ".config")
+    return base / "agy-unlock" / SETTINGS_FILE_NAME
 
 
 def default_settings() -> dict:
@@ -127,13 +124,13 @@ def _validate_settings(raw: dict) -> dict:
 
 
 def load_settings() -> dict:
-    path = settings_path()
-    try:
-        raw = json.loads(path.read_text(encoding="utf-8"))
-        if isinstance(raw, dict):
-            return _validate_settings(raw)
-    except (OSError, ValueError):
-        pass
+    for candidate in (settings_path(), _legacy_local_settings_path()):
+        try:
+            raw = json.loads(candidate.read_text(encoding="utf-8"))
+            if isinstance(raw, dict):
+                return _validate_settings(raw)
+        except (OSError, ValueError):
+            pass
     return default_settings()
 
 
@@ -911,20 +908,16 @@ def run_gui(args) -> int:
     status_var = tk.StringVar(value="")
     status_color_var = tk.StringVar(value=GREEN_TEXT)
 
-    def make_btn(parent, text: str, command, bg=BTN_BG, hover=BTN_HOVER, fg=FG, bold=False) -> tk.Button:
-        btn = tk.Button(
+    def make_btn(parent, text: str, command, bg=BTN_BG, hover=BTN_HOVER, fg=FG, bold=False) -> tk.Label:
+        btn = tk.Label(
             parent,
             text=text,
-            command=command,
             bg=bg,
             fg=fg,
-            activebackground=hover,
-            activeforeground=fg,
             relief="flat",
             bd=0,
             highlightthickness=1,
             highlightbackground=BORDER,
-            highlightcolor=ACCENT,
             padx=12,
             pady=6,
             cursor="hand2",
@@ -932,6 +925,7 @@ def run_gui(args) -> int:
         )
         btn.bind("<Enter>", lambda _e: btn.configure(bg=hover))
         btn.bind("<Leave>", lambda _e: btn.configure(bg=bg))
+        btn.bind("<Button-1>", lambda _e: command())
         return btn
 
     def make_card(parent, title: Optional[str] = None) -> tk.Frame:
@@ -1065,19 +1059,20 @@ def run_gui(args) -> int:
         log.delete("1.0", "end")
         log.configure(state="disabled")
 
-    tk.Button(
+    clear_btn = tk.Label(
         log_hdr,
         text="Очистить",
-        command=clear_log,
         bg=CARD,
         fg=MUTED,
-        activebackground=BTN_BG,
-        activeforeground=FG,
-        relief="flat",
-        bd=0,
+        padx=6,
+        pady=2,
         cursor="hand2",
         font=mono_small,
-    ).pack(side="right")
+    )
+    clear_btn.bind("<Enter>", lambda _e: clear_btn.configure(bg=BTN_BG, fg=FG))
+    clear_btn.bind("<Leave>", lambda _e: clear_btn.configure(bg=CARD, fg=MUTED))
+    clear_btn.bind("<Button-1>", lambda _e: clear_log())
+    clear_btn.pack(side="right")
 
     def read_form() -> dict:
         host = host_var.get().strip()
@@ -1129,6 +1124,7 @@ def run_gui(args) -> int:
     def check_port() -> None:
         try:
             settings = read_form()
+            save_settings(settings)
         except ValueError as e:
             status_var.set(f"Ошибка настроек: {e}")
             status_lbl.configure(fg=RED_TEXT)
@@ -1143,6 +1139,36 @@ def run_gui(args) -> int:
             status_var.set(f"Порт закрыт: {host}:{port}")
             status_lbl.configure(fg=AMBER_TEXT)
             write(f"Проверка порта: {host}:{port} — закрыт")
+
+    autosave_job: Optional[str] = None
+
+    def _run_autosave() -> None:
+        nonlocal autosave_job
+        autosave_job = None
+        try:
+            settings = read_form()
+            save_settings(settings)
+        except Exception:
+            update_status()
+            return
+        update_status(settings)
+
+    def schedule_autosave(*_args) -> None:
+        nonlocal autosave_job
+        if autosave_job is not None:
+            try:
+                root.after_cancel(autosave_job)
+            except Exception:
+                pass
+        autosave_job = root.after(350, _run_autosave)
+
+    host_var.trace_add("write", schedule_autosave)
+    port_var.trace_add("write", schedule_autosave)
+    mode_var.trace_add("write", lambda *_a: _run_autosave())
+    host_entry.bind("<FocusOut>", lambda _e: _run_autosave())
+    port_entry.bind("<FocusOut>", lambda _e: _run_autosave())
+    host_entry.bind("<Return>", lambda _e: _run_autosave())
+    port_entry.bind("<Return>", lambda _e: _run_autosave())
 
     def render_targets() -> None:
         for child in targets_body.winfo_children():
