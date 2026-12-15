@@ -1,0 +1,1068 @@
+#!/usr/bin/env python3
+# -*- coding: utf-8 -*-
+"""
+Agy Unlock Mini — минимальный локальный разблокировщик Antigravity / Agy CLI.
+
+Что делает:
+  * находит language_server(.exe) и agy(.exe);
+  * меняет в них поле ineligible -> inexigible (та же длина, обратимо);
+  * запускает Antigravity или Agy CLI, подставляя локальный прокси
+    (по умолчанию Xray mixed на http://127.0.0.1:8000, если порт открыт).
+
+Никаких чужих серверов, лицензий, групп и системных настроек не трогает.
+"""
+
+from __future__ import annotations
+
+import argparse
+import json
+import mmap
+import os
+import shutil
+import socket
+import subprocess
+import sys
+import tempfile
+from dataclasses import dataclass
+from pathlib import Path
+from typing import Optional
+
+FIELD_FROM = b"ineligible"
+FIELD_TO = b"inexigible"
+DEFAULT_PROXY_HOST = "127.0.0.1"
+DEFAULT_PROXY_PORT = 8000
+DEFAULT_PROXY_URL = f"http://{DEFAULT_PROXY_HOST}:{DEFAULT_PROXY_PORT}"
+DEFAULT_PROXY_MODE = "auto"  # auto | on | off
+NO_PROXY_VALUE = "localhost,127.0.0.1,::1"
+SETTINGS_FILE_NAME = "agy_unlock_settings.json"
+
+if hasattr(sys.stdout, "reconfigure"):
+    try:
+        sys.stdout.reconfigure(encoding="utf-8", errors="replace")
+        sys.stderr.reconfigure(encoding="utf-8", errors="replace")
+    except Exception:
+        pass
+
+
+@dataclass
+class Target:
+    kind: str          # "language_server" | "agy"
+    label: str
+    path: Path
+    resolved: Path
+
+
+# ---------------------------------------------------------------------------
+# Настройки (порт/режим прокси)
+# ---------------------------------------------------------------------------
+
+def settings_path() -> Path:
+    env = os.environ.get("AGY_UNLOCK_SETTINGS")
+    if env:
+        return Path(env).expanduser()
+    return Path(__file__).resolve().with_name(SETTINGS_FILE_NAME)
+
+
+def default_settings() -> dict:
+    return {
+        "proxy_host": DEFAULT_PROXY_HOST,
+        "proxy_port": DEFAULT_PROXY_PORT,
+        "proxy_mode": DEFAULT_PROXY_MODE,
+    }
+
+
+def _validate_settings(raw: dict) -> dict:
+    out = default_settings()
+    host = raw.get("proxy_host", out["proxy_host"])
+    if isinstance(host, str) and host.strip():
+        out["proxy_host"] = host.strip()
+    try:
+        port = int(raw.get("proxy_port", out["proxy_port"]))
+    except (TypeError, ValueError):
+        port = out["proxy_port"]
+    if 1 <= port <= 65535:
+        out["proxy_port"] = port
+    mode = raw.get("proxy_mode", out["proxy_mode"])
+    if mode in ("auto", "on", "off"):
+        out["proxy_mode"] = mode
+    return out
+
+
+def load_settings() -> dict:
+    path = settings_path()
+    try:
+        raw = json.loads(path.read_text(encoding="utf-8"))
+        if isinstance(raw, dict):
+            return _validate_settings(raw)
+    except (OSError, ValueError):
+        pass
+    return default_settings()
+
+
+def save_settings(settings: dict) -> Path:
+    data = _validate_settings(settings)
+    path = settings_path()
+    tmp = path.with_name(path.name + f".{os.getpid()}.tmp")
+    tmp.write_text(json.dumps(data, ensure_ascii=False, indent=2) + "\n", encoding="utf-8")
+    os.replace(tmp, path)
+    return path
+
+
+def _host_base(host: str) -> str:
+    host = host.strip().rstrip("/")
+    if "://" not in host:
+        host = "http://" + host
+    return host
+
+
+def build_proxy_url(host: str, port: int) -> str:
+    base = _host_base(host)
+    # Если пользователь вписал host:port целиком, не дублируем порт.
+    tail = base.split("://", 1)[1]
+    if ":" in tail and not tail.startswith("["):
+        return base
+    return f"{base}:{port}"
+
+
+def proxy_host_port(host: str, port: int) -> tuple[str, int]:
+    """Достаёт host/port для проверки TCP из строки вида http://127.0.0.1:8000."""
+    base = _host_base(host)
+    tail = base.split("://", 1)[1].split("/", 1)[0]
+    if tail.startswith("["):
+        end = tail.find("]")
+        if end > 0:
+            h = tail[1:end]
+            rest = tail[end + 1:]
+            p = int(rest[1:]) if rest.startswith(":") and rest[1:].isdigit() else port
+            return h, p
+    if ":" in tail:
+        h, p = tail.rsplit(":", 1)
+        if p.isdigit():
+            return h, int(p)
+    return tail, port
+
+
+def is_port_open(host: str, port: int, timeout: float = 0.35) -> bool:
+    try:
+        target_host, target_port = proxy_host_port(host, port)
+        with socket.create_connection((target_host, target_port), timeout=timeout):
+            return True
+    except (OSError, ValueError):
+        return False
+
+
+PROXY_ENV_KEYS = (
+    "HTTPS_PROXY", "https_proxy",
+    "HTTP_PROXY", "http_proxy",
+    "ALL_PROXY", "all_proxy",
+    "AG_LS_PROXY",
+)
+
+
+def _normalize_proxy_url(value: Optional[str]) -> Optional[str]:
+    if not value:
+        return None
+    value = value.strip()
+    if not value:
+        return None
+    if "://" not in value:
+        value = "http://" + value
+    return value
+
+
+def detect_env_proxy() -> Optional[str]:
+    """Прокси, уже заданный в окружении (например, при запуске из терминала)."""
+    for key in PROXY_ENV_KEYS:
+        if key == "AG_LS_PROXY":
+            continue
+        value = os.environ.get(key, "").strip()
+        if value:
+            return value
+    return None
+
+
+def _pick_windows_proxy(server: str) -> Optional[str]:
+    """Разбирает Windows ProxyServer: host:port или http=...;https=...;socks=..."""
+    server = (server or "").strip()
+    if not server:
+        return None
+    entries: dict[str, str] = {}
+    if "=" in server:
+        for part in server.split(";"):
+            if "=" in part:
+                key, value = part.split("=", 1)
+                key, value = key.strip().lower(), value.strip()
+                if key and value:
+                    entries[key] = value
+    else:
+        entries["http"] = server
+    for scheme in ("https", "http"):
+        value = entries.get(scheme)
+        if value:
+            # https=host:port в WinINET — это прокси для HTTPS, а не TLS-прокси.
+            if "://" in value:
+                return value
+            return "http://" + value
+    value = entries.get("socks")
+    if value:
+        if "://" in value:
+            return value
+        return "socks5://" + value
+    return None
+
+
+def _detect_macos_system_proxy() -> Optional[str]:
+    """Системный прокси macOS через `scutil --proxy` (только чтение)."""
+    scutil = shutil.which("scutil")
+    if not scutil:
+        return None
+    try:
+        result = subprocess.run(
+            [scutil, "--proxy"], capture_output=True, text=True, timeout=3
+        )
+    except (OSError, subprocess.SubprocessError):
+        return None
+    data: dict[str, str] = {}
+    for line in result.stdout.splitlines():
+        if ":" in line:
+            key, value = line.split(":", 1)
+            data[key.strip()] = value.strip()
+    for prefix, scheme in (("HTTPS", "http"), ("HTTP", "http"), ("SOCKS", "socks5")):
+        if data.get(f"{prefix}Enable") == "1":
+            host = data.get(f"{prefix}Proxy", "")
+            port = data.get(f"{prefix}Port", "")
+            if host and port.isdigit():
+                return f"{scheme}://{host}:{port}"
+    return None
+
+
+def detect_system_proxy() -> Optional[str]:
+    """Системный прокси ОС: Windows (WinINET) или macOS (scutil)."""
+    if sys.platform == "darwin":
+        return _detect_macos_system_proxy()
+    if sys.platform != "win32":
+        return None
+    try:
+        import winreg
+        with winreg.OpenKey(
+            winreg.HKEY_CURRENT_USER,
+            r"Software\Microsoft\Windows\CurrentVersion\Internet Settings",
+        ) as key:
+            enabled, _ = winreg.QueryValueEx(key, "ProxyEnable")
+            if not int(enabled):
+                return None
+            server, _ = winreg.QueryValueEx(key, "ProxyServer")
+    except (OSError, ValueError, TypeError):
+        return None
+    if not isinstance(server, str):
+        return None
+    return _pick_windows_proxy(server)
+
+
+def resolve_proxy_settings(host: str, port: int, mode: str) -> tuple[Optional[str], str]:
+    """Выбирает прокси по настройкам: локальный порт -> env -> системный -> напрямую (VPN/TUN)."""
+    url = build_proxy_url(host, port)
+    if mode == "off":
+        return None, "режим настроек: без прокси"
+    if mode == "on":
+        if is_port_open(host, port):
+            return url, "режим настроек: всегда использовать (порт открыт)"
+        return url, "режим настроек: всегда использовать (внимание: порт закрыт)"
+    if is_port_open(host, port):
+        return url, f"режим auto: локальный прокси {host}:{port} открыт"
+    env_proxy = detect_env_proxy()
+    if env_proxy:
+        normalized = _normalize_proxy_url(env_proxy)
+        if normalized:
+            return normalized, "режим auto: прокси из переменных окружения"
+    sys_proxy = detect_system_proxy()
+    if sys_proxy:
+        return sys_proxy, "режим auto: системный прокси ОС"
+    return None, f"режим auto: прокси не найден — напрямую (VPN/TUN или ошибка региона)"
+
+
+# ---------------------------------------------------------------------------
+# Поиск целей
+# ---------------------------------------------------------------------------
+
+def _programs_dir() -> Path:
+    local = os.environ.get("LOCALAPPDATA")
+    if local:
+        return Path(local) / "Programs"
+    return Path.home() / "AppData" / "Local" / "Programs"
+
+
+def _add_target(out: list[Target], seen: set[Path], kind: str, label: str, path: Optional[Path]) -> None:
+    if path is None:
+        return
+    try:
+        p = Path(path)
+        if not p.is_file():
+            return
+        rp = p.resolve()
+    except OSError:
+        return
+    if rp in seen:
+        return
+    seen.add(rp)
+    out.append(Target(kind=kind, label=label, path=p, resolved=rp))
+
+
+def find_antigravity_dirs(explicit: Optional[str] = None) -> list[Path]:
+    cands: list[Path] = []
+    if explicit:
+        cands.append(Path(explicit))
+    env = os.environ.get("ANTIGRAVITY_HOME")
+    if env:
+        cands.append(Path(env))
+    if sys.platform == "win32":
+        progs = _programs_dir()
+        cands += [progs / "antigravity", progs / "Antigravity"]
+    elif sys.platform == "darwin":
+        cands += [
+            Path("/Applications/Antigravity.app"),
+            Path.home() / "Applications" / "Antigravity.app",
+        ]
+    else:
+        home = Path.home()
+        cands += [
+            home / ".local" / "share" / "antigravity",
+            home / ".local" / "opt" / "antigravity",
+            home / "antigravity",
+            Path("/opt/antigravity"),
+            Path("/usr/share/antigravity"),
+            Path("/usr/lib/antigravity"),
+        ]
+    out: list[Path] = []
+    seen: set[Path] = set()
+    for c in cands:
+        try:
+            rp = c.resolve()
+        except OSError:
+            rp = c
+        if c.is_dir() and rp not in seen:
+            seen.add(rp)
+            out.append(c)
+    return out
+
+
+def _resource_roots(base: Path) -> list[Path]:
+    roots = [base / "resources"]
+    # macOS: Antigravity.app/Contents/Resources
+    roots.append(base / "Contents" / "Resources")
+    return roots
+
+
+def discover_targets(
+    antigravity_dir: Optional[str] = None,
+    language_server: Optional[str] = None,
+    agy: Optional[str] = None,
+) -> list[Target]:
+    out: list[Target] = []
+    seen: set[Path] = set()
+
+    explicit_mode = any(x is not None for x in (antigravity_dir, language_server, agy))
+    if language_server:
+        _add_target(out, seen, "language_server", "language_server", Path(language_server))
+    if agy:
+        _add_target(out, seen, "agy", "agy", Path(agy))
+
+    # В явном режиме не лезем в чужие установки: --agy патчит только agy,
+    # --language-server только language_server, --antigravity-dir только эту папку.
+    if explicit_mode and not antigravity_dir:
+        return out
+
+    dirs = find_antigravity_dirs(antigravity_dir)
+    for base in dirs:
+        if not language_server:
+            for res in _resource_roots(base):
+                bin_dir = res / "bin"
+                if bin_dir.is_dir():
+                    for name in ("language_server.exe", "language_server"):
+                        _add_target(out, seen, "language_server", name, bin_dir / name)
+                    # Linux/macOS платформенные имена: language_server_linux_x64 и т.п.
+                    try:
+                        for p in sorted(bin_dir.iterdir()):
+                            if p.is_file() and p.name.startswith("language_server") and not p.name.endswith(".agtmp"):
+                                _add_target(out, seen, "language_server", p.name, p)
+                    except OSError:
+                        pass
+                ext_bin = res / "app" / "extensions" / "antigravity" / "bin"
+                if ext_bin.is_dir():
+                    try:
+                        for p in sorted(ext_bin.iterdir()):
+                            if p.is_file() and p.name.startswith("language_server"):
+                                _add_target(out, seen, "language_server", p.name, p)
+                    except OSError:
+                        pass
+        if not explicit_mode and not agy:
+            _add_target(out, seen, "agy", "agy.exe", base / "agy.exe")
+            _add_target(out, seen, "agy", "agy", base / "agy")
+
+    if not explicit_mode and not agy:
+        home = Path.home()
+        cli_cands = [
+            home / ".gemini" / "bin" / "agy.exe",
+            home / ".gemini" / "bin" / "agy",
+            home / ".local" / "bin" / "agy",
+            home / "bin" / "agy",
+        ]
+        for p in cli_cands:
+            _add_target(out, seen, "agy", p.name, p)
+        which = shutil.which("agy")
+        if which:
+            wp = Path(which)
+            # .cmd/.bat обёртки не патчим: нужен настоящий бинарник
+            if wp.suffix.lower() not in (".cmd", ".bat", ".ps1"):
+                _add_target(out, seen, "agy", "agy (PATH)", wp)
+
+    return out
+
+
+def find_desktop_exe(antigravity_dir: Optional[str] = None) -> Optional[Path]:
+    for base in find_antigravity_dirs(antigravity_dir):
+        for name in ("Antigravity.exe", "Antigravity", "antigravity"):
+            p = base / name
+            if p.is_file() and not p.is_dir():
+                return p
+        # macOS .app
+        for name in ("Contents/MacOS/Antigravity", "Contents/MacOS/antigravity"):
+            p = base / name
+            if p.is_file():
+                return p
+    return None
+
+
+def find_vscode_extensions() -> list[Path]:
+    """Расширение Antigravity для VS Code. Оно не содержит своего language_server:
+    бэкендом служит тот же ~/.gemini/bin/agy.exe, который патчит эта утилита."""
+    out: list[Path] = []
+    home = Path.home()
+    for root_name in (".vscode", ".vscode-insiders", ".vscode-oss"):
+        ext_root = home / root_name / "extensions"
+        if not ext_root.is_dir():
+            continue
+        try:
+            for p in sorted(ext_root.iterdir()):
+                if p.is_dir() and p.name.lower().startswith(("google.antigravity-", "google.google-antigravity-")):
+                    out.append(p)
+        except OSError:
+            pass
+    return out
+
+
+# ---------------------------------------------------------------------------
+# Бинарный патч
+# ---------------------------------------------------------------------------
+
+def _is_supported_binary(head: bytes) -> bool:
+    if head[:2] == b"MZ":
+        return True
+    if head[:4] == b"\x7fELF":
+        return True
+    if head[:4] in (b"\xcf\xfa\xed\xfe", b"\xce\xfa\xed\xfe", b"\xfe\xed\xfa\xcf", b"\xfe\xed\xfa\xce"):
+        return True
+    if head[:4] in (b"\xca\xfe\xba\xbe", b"\xbe\xba\xfe\xca"):
+        return True
+    return False
+
+
+def _count_in_mmap(mm: mmap.mmap, needle: bytes) -> int:
+    count = 0
+    pos = 0
+    step = len(needle)
+    while True:
+        pos = mm.find(needle, pos)
+        if pos < 0:
+            return count
+        count += 1
+        pos += step
+
+
+def inspect_binary(path: Path) -> dict:
+    info = {"path": str(path), "exists": path.is_file(), "binary": False, "state": "missing",
+            "from": 0, "to": 0}
+    if not info["exists"]:
+        return info
+    try:
+        with open(path, "rb") as f:
+            head = f.read(8)
+            info["binary"] = _is_supported_binary(head)
+            if not info["binary"]:
+                info["state"] = "not_binary"
+                return info
+            with mmap.mmap(f.fileno(), 0, access=mmap.ACCESS_READ) as mm:
+                n_from = _count_in_mmap(mm, FIELD_FROM)
+                n_to = _count_in_mmap(mm, FIELD_TO)
+    except OSError as e:
+        info["state"] = "error"
+        info["error"] = str(e)
+        return info
+    info["from"] = n_from
+    info["to"] = n_to
+    if n_from and not n_to:
+        info["state"] = "unpatched"
+    elif n_to and not n_from:
+        info["state"] = "patched"
+    elif n_from and n_to:
+        info["state"] = "mixed"
+    else:
+        info["state"] = "unknown"
+    return info
+
+
+def _atomic_replace_bytes(path: Path, old: bytes, new: bytes) -> int:
+    """Заменяет old -> new (одинаковая длина) через временный файл рядом."""
+    assert len(old) == len(new)
+    tmp = path.with_name(f"{path.name}.{os.getpid()}.agy-tmp")
+    try:
+        shutil.copy2(path, tmp)
+        with open(tmp, "r+b") as f:
+            with mmap.mmap(f.fileno(), 0, access=mmap.ACCESS_WRITE) as mm:
+                replaced = 0
+                pos = 0
+                step = len(old)
+                while True:
+                    pos = mm.find(old, pos)
+                    if pos < 0:
+                        break
+                    mm[pos:pos + step] = new
+                    replaced += 1
+                    pos += step
+                mm.flush()
+        if replaced == 0:
+            try:
+                tmp.unlink()
+            except OSError:
+                pass
+            return 0
+        try:
+            os.replace(tmp, path)
+        except PermissionError as e:
+            try:
+                tmp.unlink()
+            except OSError:
+                pass
+            raise PermissionError(
+                f"Файл занят: {path}. Закрой Antigravity / agy и повтори."
+            ) from e
+        return replaced
+    except Exception:
+        try:
+            if tmp.exists():
+                tmp.unlink()
+        except OSError:
+            pass
+        raise
+
+
+def _ensure_macos_signature(path: Path) -> Optional[str]:
+    """На macOS после правки Mach-O подпись становится невалидной; переподписываем ad-hoc."""
+    if sys.platform != "darwin":
+        return None
+    codesign = shutil.which("codesign")
+    if not codesign:
+        return "codesign не найден — бинарник может не запуститься (нужны Xcode Command Line Tools)"
+    try:
+        verify = subprocess.run(
+            [codesign, "--verify", "--quiet", str(path)],
+            capture_output=True, text=True, timeout=30,
+        )
+        if verify.returncode == 0:
+            return None
+        result = subprocess.run(
+            [codesign, "--force", "--sign", "-", str(path)],
+            capture_output=True, text=True, timeout=60,
+        )
+    except (OSError, subprocess.SubprocessError) as e:
+        return f"ошибка codesign: {e}"
+    if result.returncode == 0:
+        return "подпись обновлена (ad-hoc)"
+    lines = (result.stderr or result.stdout or "").strip().splitlines()
+    detail = f": {lines[-1]}" if lines else ""
+    return f"codesign не смог переподписать{detail}"
+
+
+def patch_target(target: Target, undo: bool = False) -> tuple[bool, str]:
+    """Возвращает (изменено, сообщение)."""
+    info = inspect_binary(target.resolved)
+    state = info["state"]
+    if state != "patched" and state != "unpatched":
+        if state == "missing":
+            return False, "файл не найден"
+        if state == "not_binary":
+            return False, "не бинарник (скрипт/обёртка?) — пропускаю"
+        if state == "mixed":
+            return False, "смешанное состояние: есть и ineligible, и inexigible — не трогаю"
+        if state == "unknown":
+            return False, "не найдено поле ineligible — другая версия? не трогаю"
+        return False, f"ошибка чтения: {info.get('error', state)}"
+
+    if not undo:
+        if state == "patched":
+            note = _ensure_macos_signature(target.resolved)
+            return False, "уже пропатчен" + (f"; {note}" if note else "")
+        old, new = FIELD_FROM, FIELD_TO
+        verb = "пропатчен"
+    else:
+        if state == "unpatched":
+            return False, "уже чистый"
+        old, new = FIELD_TO, FIELD_FROM
+        verb = "откачен"
+
+    try:
+        n = _atomic_replace_bytes(target.resolved, old, new)
+    except PermissionError:
+        raise
+    except OSError as e:
+        return False, f"ошибка записи: {e}"
+    if n == 0:
+        return False, "нечего заменять"
+    note = _ensure_macos_signature(target.resolved)
+    return True, f"{verb} (замен: {n})" + (f"; {note}" if note else "")
+
+
+# ---------------------------------------------------------------------------
+# Запуск
+# ---------------------------------------------------------------------------
+
+def resolve_proxy(args) -> tuple[Optional[str], str]:
+    """Возвращает (URL прокси или None, пояснение)."""
+    if getattr(args, "no_proxy", False):
+        return None, "--no-proxy"
+    explicit = getattr(args, "proxy", None)
+    if explicit:
+        return _normalize_proxy_url(explicit), "--proxy"
+    env = os.environ.get("AGY_UNLOCK_PROXY")
+    if env:
+        return _normalize_proxy_url(env), "переменная AGY_UNLOCK_PROXY"
+
+    saved = load_settings()
+    cli_host = getattr(args, "proxy_host", None)
+    cli_port = getattr(args, "port", None)
+    cli_mode = getattr(args, "proxy_mode", None)
+    host = cli_host or saved["proxy_host"]
+    port = int(cli_port) if cli_port else saved["proxy_port"]
+    # Если порт/хост заданы в командной строке, режим по умолчанию — auto.
+    mode = cli_mode or ("auto" if (cli_host or cli_port) else saved["proxy_mode"])
+    return resolve_proxy_settings(host, port, mode)
+
+
+def _merge_no_proxy(old: Optional[str]) -> str:
+    parts = [p.strip() for p in (old or "").split(",") if p.strip()]
+    for item in NO_PROXY_VALUE.split(","):
+        if item not in parts:
+            parts.append(item)
+    return ",".join(parts)
+
+
+def make_env(proxy: Optional[str]) -> dict[str, str]:
+    env = os.environ.copy()
+    if proxy:
+        for key in ("AG_LS_PROXY", "HTTPS_PROXY", "https_proxy", "HTTP_PROXY", "http_proxy"):
+            env[key] = proxy
+        no = _merge_no_proxy(env.get("NO_PROXY") or env.get("no_proxy"))
+        env["NO_PROXY"] = no
+        env["no_proxy"] = no
+    else:
+        # Прямой запуск: чистим старые прокси-переменные (в т.ч. AG_LS_PROXY от AI Unlocker),
+        # чтобы клиент шёл через VPN/TUN или напрямую.
+        for key in PROXY_ENV_KEYS:
+            env.pop(key, None)
+    return env
+
+
+def ensure_tree_patched(targets: list[Target]) -> None:
+    for t in targets:
+        changed, msg = patch_target(t, undo=False)
+        print(f"  {t.label}: {msg}")
+
+
+def run_client(args, kind: Optional[str], extra: list[str]) -> int:
+    targets = discover_targets(args.antigravity_dir, args.language_server, args.agy)
+    if kind is None:
+        kind = "desktop" if sys.platform == "win32" else "cli"
+
+    proxy, why = resolve_proxy(args)
+    env = make_env(proxy)
+    if proxy:
+        print(f"Прокси: {proxy} ({why})")
+    else:
+        print(f"Прокси: не используется, напрямую ({why})")
+
+    if kind == "desktop":
+        if sys.platform == "darwin":
+            exe = find_desktop_exe(args.antigravity_dir)
+        else:
+            exe = find_desktop_exe(args.antigravity_dir)
+        if not exe:
+            print("Ошибка: Antigravity не найден. Укажи --antigravity-dir.", file=sys.stderr)
+            return 1
+        ls_targets = [t for t in targets if t.kind == "language_server"]
+        if not ls_targets:
+            print("Ошибка: language_server не найден. Укажи --language-server.", file=sys.stderr)
+            return 1
+        print("Патчу перед запуском:")
+        ensure_tree_patched(ls_targets)
+        print(f"Запускаю: {exe}", flush=True)
+        subprocess.Popen([str(exe)], env=env, cwd=str(exe.parent))
+        return 0
+
+    # CLI
+    cli_targets = [t for t in targets if t.kind == "agy"]
+    if not cli_targets:
+        print("Ошибка: agy не найден. Укажи --agy /path/to/agy.", file=sys.stderr)
+        return 1
+    agy = cli_targets[0]
+    print("Патчу перед запуском:")
+    ensure_tree_patched([agy])
+    print(f"Запускаю: {agy.path}" + (f" {' '.join(extra)}" if extra else ""), flush=True)
+    try:
+        return subprocess.call([str(agy.path)] + extra, env=env)
+    except OSError as e:
+        print(f"Ошибка запуска: {e}", file=sys.stderr)
+        return 1
+
+
+# ---------------------------------------------------------------------------
+# Вывод статуса
+# ---------------------------------------------------------------------------
+
+STATE_RU = {
+    "patched": "пропатчен",
+    "unpatched": "не пропатчен",
+    "mixed": "смешанное состояние",
+    "unknown": "не найдено поле ineligible",
+    "not_binary": "не бинарник",
+    "missing": "не найден",
+    "error": "ошибка",
+}
+
+
+def print_status(targets: list[Target], as_json: bool = False, show_desktop: bool = True) -> int:
+    rows = []
+    for t in targets:
+        info = inspect_binary(t.resolved)
+        rows.append({
+            "kind": t.kind,
+            "label": t.label,
+            "path": str(t.path),
+            "resolved": str(t.resolved),
+            "state": info["state"],
+            "state_ru": STATE_RU.get(info["state"], info["state"]),
+            "ineligible": info["from"],
+            "inexigible": info["to"],
+        })
+    if as_json:
+        print(json.dumps(rows, ensure_ascii=False, indent=2))
+        return 0
+    if not rows:
+        print("Ничего не найдено. Укажи пути вручную: --antigravity-dir / --language-server / --agy")
+        return 1
+    print("Найденные цели:")
+    for r in rows:
+        extra = ""
+        if r["state"] in ("patched", "unpatched", "mixed"):
+            extra = f"  (ineligible={r['ineligible']}, inexigible={r['inexigible']})"
+        print(f"  [{r['state_ru']}] {r['kind']}: {r['path']}{extra}")
+        if r["resolved"] != r["path"]:
+            print(f"      -> {r['resolved']}")
+    if show_desktop:
+        desktop = find_desktop_exe()
+        if desktop:
+            print(f"  [desktop] {desktop}")
+        for ext in find_vscode_extensions():
+            print(f"  [vs code extension] {ext.name} (использует agy.exe из ~/.gemini/bin)")
+    return 0
+
+
+# ---------------------------------------------------------------------------
+# Мини-GUI (tkinter) — опционально
+# ---------------------------------------------------------------------------
+
+def run_gui(args) -> int:
+    try:
+        import tkinter as tk
+        from tkinter import scrolledtext
+    except Exception as e:
+        print(f"tkinter недоступен: {e}. Используй команды status/patch/run.", file=sys.stderr)
+        return 1
+
+    root = tk.Tk()
+    root.title("Agy Unlock Mini")
+    root.geometry("800x560")
+    root.minsize(660, 460)
+
+    targets = discover_targets(args.antigravity_dir, args.language_server, args.agy)
+    saved = load_settings()
+    initial_host = args.proxy_host or saved["proxy_host"]
+    initial_port = args.port or saved["proxy_port"]
+    initial_mode = args.proxy_mode or saved["proxy_mode"]
+
+    host_var = tk.StringVar(value=initial_host)
+    port_var = tk.StringVar(value=str(initial_port))
+    mode_var = tk.StringVar(value=initial_mode)
+    status_var = tk.StringVar(value="")
+
+    settings_box = tk.LabelFrame(root, text="Настройки прокси (Xray / HTTP mixed)", padx=10, pady=8)
+    settings_box.pack(fill="x", padx=10, pady=(10, 6))
+
+    row1 = tk.Frame(settings_box)
+    row1.pack(fill="x")
+    tk.Label(row1, text="Хост:").pack(side="left")
+    tk.Entry(row1, textvariable=host_var, width=20).pack(side="left", padx=(4, 14))
+    tk.Label(row1, text="Порт:").pack(side="left")
+    tk.Spinbox(row1, from_=1, to=65535, textvariable=port_var, width=8).pack(side="left", padx=(4, 14))
+
+    row2 = tk.Frame(settings_box)
+    row2.pack(fill="x", pady=(6, 0))
+    for text, value in (
+        ("Авто (порт / система / VPN)", "auto"),
+        ("Всегда использовать", "on"),
+        ("Без прокси", "off"),
+    ):
+        tk.Radiobutton(row2, text=text, variable=mode_var, value=value).pack(side="left", padx=(0, 8))
+
+    row3 = tk.Frame(settings_box)
+    row3.pack(fill="x", pady=(6, 0))
+    tk.Label(row3, textvariable=status_var, anchor="w", fg="#0a5").pack(side="left", fill="x", expand=True)
+
+    log = scrolledtext.ScrolledText(root, height=14, state="disabled", font=("Consolas", 9))
+    log.pack(fill="both", expand=True, padx=10, pady=(0, 8))
+
+    def write(msg: str) -> None:
+        log.configure(state="normal")
+        log.insert("end", msg + "\n")
+        log.see("end")
+        log.configure(state="disabled")
+        root.update_idletasks()
+
+    def read_form() -> dict:
+        host = host_var.get().strip()
+        if not host:
+            raise ValueError("Хост прокси не может быть пустым")
+        try:
+            port = int(port_var.get().strip())
+        except ValueError:
+            raise ValueError("Порт должен быть числом 1..65535")
+        if not (1 <= port <= 65535):
+            raise ValueError("Порт должен быть числом 1..65535")
+        mode = mode_var.get()
+        if mode not in ("auto", "on", "off"):
+            mode = "auto"
+        return {"proxy_host": host, "proxy_port": port, "proxy_mode": mode}
+
+    def describe_proxy(settings: dict) -> tuple[Optional[str], str]:
+        host, port, mode = settings["proxy_host"], settings["proxy_port"], settings["proxy_mode"]
+        proxy, why = resolve_proxy_settings(host, port, mode)
+        if proxy:
+            return proxy, f"{proxy} ({why})"
+        return None, f"напрямую ({why})"
+
+    def update_status(settings: Optional[dict] = None) -> None:
+        try:
+            settings = settings or read_form()
+        except ValueError as e:
+            status_var.set(f"Ошибка настроек: {e}")
+            return
+        _, text = describe_proxy(settings)
+        status_var.set(f"Сейчас: {text}")
+
+    def save_from_form(show_log: bool = True) -> Optional[dict]:
+        try:
+            settings = read_form()
+            path = save_settings(settings)
+        except Exception as e:
+            status_var.set(f"Ошибка: {e}")
+            write(f"Настройки не сохранены: {e}")
+            return None
+        update_status(settings)
+        if show_log:
+            write(f"Настройки сохранены: {path}")
+        return settings
+
+    def check_port() -> None:
+        try:
+            settings = read_form()
+        except ValueError as e:
+            status_var.set(f"Ошибка настроек: {e}")
+            return
+        host, port = settings["proxy_host"], settings["proxy_port"]
+        if is_port_open(host, port):
+            status_var.set(f"Порт открыт: {build_proxy_url(host, port)}")
+            write(f"Проверка порта: {build_proxy_url(host, port)} — открыт")
+        else:
+            status_var.set(f"Порт закрыт: {host}:{port}")
+            write(f"Проверка порта: {host}:{port} — закрыт")
+        # keep radiobutton/status from stale value if mode auto
+
+    def refresh() -> None:
+        nonlocal targets
+        targets = discover_targets(args.antigravity_dir, args.language_server, args.agy)
+        log.configure(state="normal")
+        log.delete("1.0", "end")
+        log.configure(state="disabled")
+        if not targets:
+            write("Ничего не найдено. Проверь установку Antigravity/Agy.")
+        for t in targets:
+            info = inspect_binary(t.resolved)
+            label = STATE_RU.get(info["state"], info["state"])
+            write(f"[{label}] {t.kind}: {t.path}")
+            if info["state"] in ("patched", "unpatched", "mixed"):
+                write(f"    ineligible={info['from']}, inexigible={info['to']}")
+        exe = find_desktop_exe(args.antigravity_dir)
+        if exe:
+            write(f"[desktop] {exe}")
+        for ext in find_vscode_extensions():
+            write(f"[vs code extension] {ext.name} — использует ~/.gemini/bin/agy.exe")
+        update_status()
+
+    def do_patch() -> None:
+        write("--- патч ---")
+        for t in targets:
+            try:
+                _, msg = patch_target(t, undo=False)
+                write(f"{t.label}: {msg}")
+            except Exception as e:
+                write(f"{t.label}: ОШИБКА: {e}")
+
+    def do_unpatch() -> None:
+        write("--- откат ---")
+        for t in targets:
+            try:
+                _, msg = patch_target(t, undo=True)
+                write(f"{t.label}: {msg}")
+            except Exception as e:
+                write(f"{t.label}: ОШИБКА: {e}")
+
+    def do_launch() -> None:
+        exe = find_desktop_exe(args.antigravity_dir)
+        if not exe:
+            write("Antigravity.exe не найден")
+            return
+        ls_targets = [t for t in targets if t.kind == "language_server"]
+        if not ls_targets:
+            write("language_server не найден")
+            return
+        settings = save_from_form(show_log=False)
+        if settings is None:
+            return
+        write("--- запуск Antigravity ---")
+        for t in ls_targets:
+            try:
+                _, msg = patch_target(t, undo=False)
+                write(f"{t.label}: {msg}")
+            except Exception as e:
+                write(f"{t.label}: ОШИБКА: {e}")
+                return
+        proxy, why = describe_proxy(settings)
+        env = make_env(proxy)
+        try:
+            subprocess.Popen([str(exe)], env=env, cwd=str(exe.parent))
+            write(f"Запущено: {exe}")
+            write(f"Прокси: {proxy or 'не используется, напрямую'} ({why})")
+        except Exception as e:
+            write(f"Ошибка запуска: {e}")
+
+    btns = tk.Frame(root, padx=10)
+    btns.pack(fill="x", pady=(0, 8))
+    for text, cmd in (
+        ("Сохранить настройки", lambda: save_from_form(True)),
+        ("Проверить порт", check_port),
+        ("Обновить", refresh),
+        ("Пропатчить", do_patch),
+        ("Откатить", do_unpatch),
+        ("Запустить Antigravity", do_launch),
+    ):
+        tk.Button(btns, text=text, command=cmd, padx=10, pady=4).pack(side="left", padx=(0, 6))
+    tk.Label(root, text="Настройки хранятся в agy_unlock_settings.json рядом со скриптом. "
+                        "Agy CLI: python agy_unlock.py run cli -- <аргументы agy>",
+             anchor="w", fg="#666").pack(fill="x", padx=10, pady=(0, 6))
+
+    refresh()
+    root.mainloop()
+    return 0
+
+
+# ---------------------------------------------------------------------------
+# CLI
+# ---------------------------------------------------------------------------
+
+def build_parser() -> argparse.ArgumentParser:
+    p = argparse.ArgumentParser(
+        prog="agy_unlock.py",
+        description="Мини-разблокировщик Antigravity / Agy CLI (ineligible -> inexigible).",
+        epilog=f"Настройки прокси читаются из {SETTINGS_FILE_NAME} рядом со скриптом "
+               f"(по умолчанию {DEFAULT_PROXY_HOST}:{DEFAULT_PROXY_PORT}, режим auto).",
+    )
+    p.add_argument("--antigravity-dir", help="папка установки Antigravity (где resources/bin)")
+    p.add_argument("--language-server", help="путь к language_server(.exe) вручную")
+    p.add_argument("--agy", help="путь к agy(.exe) вручную")
+    p.add_argument("--proxy", help="явный URL прокси (перекрывает настройки; например http://127.0.0.1:8000)")
+    p.add_argument("--no-proxy", action="store_true", help="запустить без прокси")
+    p.add_argument("--proxy-host", help="хост прокси для режима auto/on (перекрывает настройки)")
+    p.add_argument("--port", type=int, help="порт прокси для режима auto/on (перекрывает настройки)")
+    p.add_argument("--proxy-mode", choices=["auto", "on", "off"], help="режим прокси (перекрывает настройки)")
+    p.add_argument("--json", action="store_true", help="вывод status в JSON")
+    p.add_argument("command", choices=["status", "patch", "unpatch", "run", "gui", "help"], nargs="?", default="status")
+    p.add_argument("rest", nargs=argparse.REMAINDER, help="для run: [desktop|cli] [-- аргументы agy]")
+    return p
+
+
+def parse_run(rest: list[str]) -> tuple[Optional[str], list[str]]:
+    rest = list(rest)
+    kind: Optional[str] = None
+    if rest and rest[0] in ("desktop", "cli"):
+        kind = rest.pop(0)
+    elif rest and rest[0] in ("agy", "cli"):
+        kind = "cli"
+        rest.pop(0)
+    if rest and rest[0] == "--":
+        rest.pop(0)
+    return kind, rest
+
+
+def main(argv: Optional[list[str]] = None) -> int:
+    parser = build_parser()
+    args = parser.parse_args(argv)
+
+    if args.command in ("help",):
+        parser.print_help()
+        return 0
+
+    if args.command == "gui":
+        return run_gui(args)
+
+    targets = discover_targets(args.antigravity_dir, args.language_server, args.agy)
+
+    if args.command == "status":
+        show_desktop = not (args.agy or args.language_server) or bool(args.antigravity_dir)
+        return print_status(targets, as_json=args.json, show_desktop=show_desktop)
+
+    if args.command in ("patch", "unpatch"):
+        if not targets:
+            print("Ничего не найдено. Укажи --antigravity-dir / --language-server / --agy.", file=sys.stderr)
+            return 1
+        undo = args.command == "unpatch"
+        print("Откат:" if undo else "Патч:")
+        ok_any = False
+        for t in targets:
+            try:
+                changed, msg = patch_target(t, undo=undo)
+                print(f"  {t.label}: {msg}")
+                ok_any = ok_any or changed
+            except Exception as e:
+                print(f"  {t.label}: ОШИБКА: {e}", file=sys.stderr)
+                return 2
+        return 0 if ok_any or targets else 1
+
+    if args.command == "run":
+        kind, extra = parse_run(args.rest)
+        return run_client(args, kind, extra)
+
+    parser.print_help()
+    return 0
+
+
+if __name__ == "__main__":
+    raise SystemExit(main())
