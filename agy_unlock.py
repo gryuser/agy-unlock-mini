@@ -28,7 +28,7 @@ from pathlib import Path
 from typing import Optional
 
 APP_NAME = "Agy Unlock"
-APP_VERSION = "1.1.2"
+APP_VERSION = "1.1.3"
 FIELD_FROM = b"ineligible"
 FIELD_TO = b"inexigible"
 DEFAULT_PROXY_HOST = "127.0.0.1"
@@ -1184,6 +1184,25 @@ def run_gui(args) -> int:
             "error": ("ОШИБКА", "#331416", RED_TEXT),
         }
 
+        def add_target_row(client_label: str, status_text: str, status_bg: str, status_fg: str, detail: str, dim: bool = False) -> None:
+            row = tk.Frame(targets_body, bg=CARD)
+            row.pack(fill="x", pady=2)
+            tk.Label(
+                row, text=f" {client_label} ", bg=BTN_BG, fg="#c9d1d9",
+                font=mono_small, width=13, anchor="center",
+            ).pack(side="left", padx=(0, 6))
+            tk.Label(
+                row, text=f" {status_text} ", bg=status_bg, fg=status_fg,
+                font=mono_small, width=14, anchor="center",
+            ).pack(side="left", padx=(0, 10))
+            tk.Label(
+                row, text=detail,
+                bg=CARD, fg=MUTED if dim else FG, font=mono_small, anchor="w",
+            ).pack(side="left", fill="x", expand=True)
+
+        ls_states: list[str] = []
+        agy_states: list[str] = []
+
         if not targets:
             tk.Label(
                 targets_body,
@@ -1194,52 +1213,41 @@ def run_gui(args) -> int:
             for t in targets:
                 info = inspect_binary(t.resolved)
                 st = info["state"]
+                if t.kind == "language_server":
+                    ls_states.append(st)
+                    client_lbl = "DESKTOP LS"
+                elif t.kind == "agy":
+                    agy_states.append(st)
+                    client_lbl = "AGY CLI"
+                else:
+                    client_lbl = t.kind.upper()
                 badge_txt, badge_bg, badge_fg = badge_style.get(st, (st.upper(), BTN_BG, MUTED))
-                row = tk.Frame(targets_body, bg=CARD)
-                row.pack(fill="x", pady=2)
-                tk.Label(
-                    row, text=f" {badge_txt} ", bg=badge_bg, fg=badge_fg,
-                    font=mono_small, width=15, anchor="center",
-                ).pack(side="left", padx=(0, 8))
                 counts = ""
                 if st in ("patched", "unpatched", "mixed"):
                     counts = f"  [in={info['from']}, ex={info['to']}]"
-                tk.Label(
-                    row, text=f"{t.kind}: {t.path}{counts}",
-                    bg=CARD, fg=FG, font=mono_small, anchor="w",
-                ).pack(side="left", fill="x", expand=True)
+                add_target_row(client_lbl, badge_txt, badge_bg, badge_fg, f"{t.path}{counts}")
 
         exe = find_desktop_exe(args.antigravity_dir)
         if exe:
-            row = tk.Frame(targets_body, bg=CARD)
-            row.pack(fill="x", pady=2)
-            tk.Label(
-                row, text=" DESKTOP ", bg="#13233a", fg="#58a6ff",
-                font=mono_small, width=15, anchor="center",
-            ).pack(side="left", padx=(0, 8))
-            tk.Label(row, text=str(exe), bg=CARD, fg=MUTED, font=mono_small, anchor="w").pack(side="left")
+            if ls_states and all(st == "patched" for st in ls_states):
+                d_txt, d_bg, d_fg = "ГОТОВ", "#13233a", "#58a6ff"
+            elif ls_states and any(st in ("unpatched", "mixed") for st in ls_states):
+                d_txt, d_bg, d_fg = "НУЖЕН ПАТЧ", "#2d2208", AMBER_TEXT
+            else:
+                d_txt, d_bg, d_fg = "НАЙДЕН", "#13233a", "#58a6ff"
+            add_target_row("DESKTOP APP", d_txt, d_bg, d_fg, str(exe), dim=True)
 
-        agy_states = [inspect_binary(t.resolved)["state"] for t in targets if t.kind == "agy"]
         if agy_states and all(st == "patched" for st in agy_states):
-            ext_bg, ext_fg, ext_note = "#132e1e", GREEN_TEXT, "agy пропатчен"
+            ext_txt, ext_bg, ext_fg = "ПРОПАТЧЕН", "#132e1e", GREEN_TEXT
         elif agy_states and any(st in ("unpatched", "mixed") for st in agy_states):
-            ext_bg, ext_fg, ext_note = "#2d2208", AMBER_TEXT, "agy не пропатчен"
+            ext_txt, ext_bg, ext_fg = "НЕ ПРОПАТЧЕН", "#2d2208", AMBER_TEXT
         elif agy_states:
-            ext_bg, ext_fg, ext_note = BTN_BG, MUTED, "статус agy неизвестен"
+            ext_txt, ext_bg, ext_fg = "НЕИЗВЕСТНО", BTN_BG, MUTED
         else:
-            ext_bg, ext_fg, ext_note = BTN_BG, MUTED, "agy не найден"
+            ext_txt, ext_bg, ext_fg = "AGY НЕ НАЙДЕН", BTN_BG, MUTED
 
         for ext in find_vscode_extensions():
-            row = tk.Frame(targets_body, bg=CARD)
-            row.pack(fill="x", pady=2)
-            tk.Label(
-                row, text=" VS CODE EXT ", bg=ext_bg, fg=ext_fg,
-                font=mono_small, width=15, anchor="center",
-            ).pack(side="left", padx=(0, 8))
-            tk.Label(
-                row, text=f"{ext.name} ({ext_note})",
-                bg=CARD, fg=FG if ext_fg == GREEN_TEXT else MUTED, font=mono_small, anchor="w",
-            ).pack(side="left")
+            add_target_row("VS CODE EXT", ext_txt, ext_bg, ext_fg, ext.name, dim=(ext_fg != GREEN_TEXT))
 
     def refresh() -> None:
         nonlocal targets
