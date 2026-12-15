@@ -20,6 +20,8 @@ class TestSettings(unittest.TestCase):
                     "proxy_host": " 127.0.0.1 ",
                     "proxy_port": "10809",
                     "proxy_mode": "on",
+                    "lang": "fa",
+                    "theme": "light",
                 })
                 self.assertEqual(saved_path, cfg)
                 loaded = agy_unlock.load_settings()
@@ -27,6 +29,8 @@ class TestSettings(unittest.TestCase):
                     "proxy_host": "127.0.0.1",
                     "proxy_port": 10809,
                     "proxy_mode": "on",
+                    "lang": "fa",
+                    "theme": "light",
                 })
 
     def test_invalid_settings_fallback(self) -> None:

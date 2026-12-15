@@ -28,7 +28,7 @@ from pathlib import Path
 from typing import Optional
 
 APP_NAME = "Agy Unlock"
-APP_VERSION = "1.1.3"
+APP_VERSION = "1.2.0"
 FIELD_FROM = b"ineligible"
 FIELD_TO = b"inexigible"
 DEFAULT_PROXY_HOST = "127.0.0.1"
@@ -98,11 +98,17 @@ def settings_path() -> Path:
     return base / "agy-unlock" / SETTINGS_FILE_NAME
 
 
+SUPPORTED_LANGS = ("ru", "en", "fa", "zh-Hans", "zh-Hant")
+SUPPORTED_THEMES = ("dark", "light")
+
+
 def default_settings() -> dict:
     return {
         "proxy_host": DEFAULT_PROXY_HOST,
         "proxy_port": DEFAULT_PROXY_PORT,
         "proxy_mode": DEFAULT_PROXY_MODE,
+        "lang": "ru",
+        "theme": "dark",
     }
 
 
@@ -120,6 +126,12 @@ def _validate_settings(raw: dict) -> dict:
     mode = raw.get("proxy_mode", out["proxy_mode"])
     if mode in ("auto", "on", "off"):
         out["proxy_mode"] = mode
+    lang = raw.get("lang", out["lang"])
+    if lang in SUPPORTED_LANGS:
+        out["lang"] = lang
+    theme = raw.get("theme", out["theme"])
+    if theme in SUPPORTED_THEMES:
+        out["theme"] = theme
     return out
 
 
@@ -850,23 +862,367 @@ def run_gui(args) -> int:
         print(f"tkinter недоступен: {e}. Используй команды status/patch/run.", file=sys.stderr)
         return 1
 
-    # Строгая палитра (GitHub Dark / Python-minimal)
-    BG = "#0d1117"
-    CARD = "#161b22"
-    CARD_ALT = "#090c10"
-    BORDER = "#30363d"
-    FG = "#e6edf3"
-    MUTED = "#8b949e"
-    INPUT_BG = "#0d1117"
-    ACCENT = "#1f6feb"
-    ACCENT_HOVER = "#388bfd"
-    GREEN = "#238636"
-    GREEN_HOVER = "#2ea043"
-    GREEN_TEXT = "#3fb950"
-    AMBER_TEXT = "#d29922"
-    RED_TEXT = "#f85149"
-    BTN_BG = "#21262d"
-    BTN_HOVER = "#30363d"
+THEMES: dict[str, dict[str, str]] = {
+    "dark": {
+        "BG": "#0d1117",
+        "CARD": "#161b22",
+        "CARD_ALT": "#090c10",
+        "BORDER": "#30363d",
+        "FG": "#e6edf3",
+        "MUTED": "#8b949e",
+        "INPUT_BG": "#0d1117",
+        "ACCENT": "#1f6feb",
+        "ACCENT_HOVER": "#388bfd",
+        "GREEN": "#238636",
+        "GREEN_HOVER": "#2ea043",
+        "GREEN_BG": "#132e1e",
+        "GREEN_TEXT": "#3fb950",
+        "AMBER_BG": "#2d2208",
+        "AMBER_TEXT": "#d29922",
+        "RED_BG": "#331416",
+        "RED_TEXT": "#f85149",
+        "BLUE_BG": "#13233a",
+        "BLUE_TEXT": "#58a6ff",
+        "BTN_BG": "#21262d",
+        "BTN_HOVER": "#30363d",
+        "CLIENT_FG": "#c9d1d9",
+    },
+    "light": {
+        "BG": "#f6f8fa",
+        "CARD": "#ffffff",
+        "CARD_ALT": "#f6f8fa",
+        "BORDER": "#d0d7de",
+        "FG": "#1f2328",
+        "MUTED": "#656d76",
+        "INPUT_BG": "#ffffff",
+        "ACCENT": "#0969da",
+        "ACCENT_HOVER": "#0550ae",
+        "GREEN": "#1a7f37",
+        "GREEN_HOVER": "#116329",
+        "GREEN_BG": "#dafbe1",
+        "GREEN_TEXT": "#1a7f37",
+        "AMBER_BG": "#fff8c5",
+        "AMBER_TEXT": "#9a6700",
+        "RED_BG": "#ffebe9",
+        "RED_TEXT": "#cf222e",
+        "BLUE_BG": "#ddf4ff",
+        "BLUE_TEXT": "#0969da",
+        "BTN_BG": "#f3f4f6",
+        "BTN_HOVER": "#e5e7eb",
+        "CLIENT_FG": "#24292f",
+    },
+}
+
+LANG_LABELS: dict[str, str] = {
+    "ru": "Русский",
+    "en": "English",
+    "fa": "فارسی",
+    "zh-Hans": "简体中文",
+    "zh-Hant": "繁體中文",
+}
+
+I18N: dict[str, dict[str, str]] = {
+    "ru": {
+        "subtitle": "Локальный патч (ineligible → inexigible) и запуск с прокси",
+        "targets_title": "ОБНАРУЖЕННЫЕ ЦЕЛИ",
+        "proxy_title": "ПРОКСИ (XRAY / HTTP MIXED)",
+        "host": "Хост:",
+        "port": "Порт:",
+        "mode_auto": "Авто (порт / система / VPN)",
+        "mode_on": "Всегда использовать",
+        "mode_off": "Без прокси",
+        "log_title": "ЖУРНАЛ",
+        "clear": "Очистить",
+        "btn_launch": "Запустить Antigravity",
+        "btn_patch": "Пропатчить",
+        "btn_unpatch": "Откатить",
+        "btn_refresh": "Обновить",
+        "btn_check": "Проверить порт",
+        "btn_save": "Сохранить",
+        "theme_to_light": "Светлая",
+        "theme_to_dark": "Тёмная",
+        "settings_footer": "Настройки: {path}",
+        "no_targets": "Цели не найдены. Проверь установку Antigravity / Agy CLI.",
+        "st_patched": "ПРОПАТЧЕН",
+        "st_unpatched": "НЕ ПРОПАТЧЕН",
+        "st_mixed": "СМЕШАННОЕ",
+        "st_unknown": "НЕ НАЙДЕНО ПОЛЕ",
+        "st_not_binary": "НЕ БИНАРНИК",
+        "st_missing": "НЕ НАЙДЕН",
+        "st_error": "ОШИБКА",
+        "st_ready": "ГОТОВ",
+        "st_need_patch": "НУЖЕН ПАТЧ",
+        "st_found": "НАЙДЕН",
+        "st_unknown_short": "НЕИЗВЕСТНО",
+        "st_agy_missing": "AGY НЕ НАЙДЕН",
+        "now": "Сейчас: {text}",
+        "direct": "напрямую ({why})",
+        "err_settings": "Ошибка настроек: {err}",
+        "err_generic": "Ошибка: {err}",
+        "err_host_empty": "Хост прокси не может быть пустым",
+        "err_port_range": "Порт должен быть числом 1..65535",
+        "port_open": "Порт открыт: {url}",
+        "port_closed": "Порт закрыт: {host}:{port}",
+        "log_port_open": "Проверка порта: {url} — открыт",
+        "log_port_closed": "Проверка порта: {host}:{port} — закрыт",
+        "log_saved": "Настройки сохранены: {path}",
+        "log_not_saved": "Настройки не сохранены: {err}",
+        "log_refreshed": "Обновлено: найдено целей — {n}",
+        "log_patch_hdr": "--- патч ---",
+        "log_unpatch_hdr": "--- откат ---",
+        "log_launch_hdr": "--- запуск Antigravity ---",
+        "log_no_targets": "Цели не найдены.",
+        "log_ag_missing": "Antigravity не найден",
+        "log_ls_missing": "language_server не найден",
+        "log_launched": "Запущено: {exe}",
+        "log_proxy": "Прокси: {proxy}",
+        "log_proxy_direct": "не используется, напрямую",
+        "log_launch_err": "Ошибка запуска: {err}",
+        "log_err": "{label}: ОШИБКА: {err}",
+    },
+    "en": {
+        "subtitle": "Local patch (ineligible → inexigible) and proxy launcher",
+        "targets_title": "DISCOVERED TARGETS",
+        "proxy_title": "PROXY (XRAY / HTTP MIXED)",
+        "host": "Host:",
+        "port": "Port:",
+        "mode_auto": "Auto (port / system / VPN)",
+        "mode_on": "Always use",
+        "mode_off": "No proxy",
+        "log_title": "LOG",
+        "clear": "Clear",
+        "btn_launch": "Launch Antigravity",
+        "btn_patch": "Patch",
+        "btn_unpatch": "Unpatch",
+        "btn_refresh": "Refresh",
+        "btn_check": "Check port",
+        "btn_save": "Save",
+        "theme_to_light": "Light",
+        "theme_to_dark": "Dark",
+        "settings_footer": "Settings: {path}",
+        "no_targets": "No targets found. Check Antigravity / Agy CLI installation.",
+        "st_patched": "PATCHED",
+        "st_unpatched": "UNPATCHED",
+        "st_mixed": "MIXED",
+        "st_unknown": "FIELD NOT FOUND",
+        "st_not_binary": "NOT BINARY",
+        "st_missing": "MISSING",
+        "st_error": "ERROR",
+        "st_ready": "READY",
+        "st_need_patch": "NEEDS PATCH",
+        "st_found": "FOUND",
+        "st_unknown_short": "UNKNOWN",
+        "st_agy_missing": "AGY MISSING",
+        "now": "Active: {text}",
+        "direct": "direct ({why})",
+        "err_settings": "Settings error: {err}",
+        "err_generic": "Error: {err}",
+        "err_host_empty": "Proxy host cannot be empty",
+        "err_port_range": "Port must be 1..65535",
+        "port_open": "Port open: {url}",
+        "port_closed": "Port closed: {host}:{port}",
+        "log_port_open": "Port check: {url} — open",
+        "log_port_closed": "Port check: {host}:{port} — closed",
+        "log_saved": "Settings saved: {path}",
+        "log_not_saved": "Settings not saved: {err}",
+        "log_refreshed": "Refreshed: targets found — {n}",
+        "log_patch_hdr": "--- patch ---",
+        "log_unpatch_hdr": "--- unpatch ---",
+        "log_launch_hdr": "--- launch Antigravity ---",
+        "log_no_targets": "No targets found.",
+        "log_ag_missing": "Antigravity not found",
+        "log_ls_missing": "language_server not found",
+        "log_launched": "Launched: {exe}",
+        "log_proxy": "Proxy: {proxy}",
+        "log_proxy_direct": "direct (no proxy)",
+        "log_launch_err": "Launch error: {err}",
+        "log_err": "{label}: ERROR: {err}",
+    },
+    "fa": {
+        "subtitle": "پچ محلی (ineligible → inexigible) و اجرا با پروکسی",
+        "targets_title": "اهداف شناسایی‌شده",
+        "proxy_title": "پروکسی (XRAY / HTTP MIXED)",
+        "host": "میزبان:",
+        "port": "پورت:",
+        "mode_auto": "خودکار (پورت / سیستم / VPN)",
+        "mode_on": "همیشه استفاده شود",
+        "mode_off": "بدون پروکسی",
+        "log_title": "گزارش",
+        "clear": "پاک کردن",
+        "btn_launch": "اجرای Antigravity",
+        "btn_patch": "پچ کردن",
+        "btn_unpatch": "بازگردانی",
+        "btn_refresh": "بروزرسانی",
+        "btn_check": "بررسی پورت",
+        "btn_save": "ذخیره",
+        "theme_to_light": "روشن",
+        "theme_to_dark": "تیره",
+        "settings_footer": "تنظیمات: {path}",
+        "no_targets": "هدفی پیدا نشد. نصب Antigravity / Agy CLI را بررسی کنید.",
+        "st_patched": "پچ شده",
+        "st_unpatched": "پچ نشده",
+        "st_mixed": "ترکیبی",
+        "st_unknown": "فیلد یافت نشد",
+        "st_not_binary": "باینری نیست",
+        "st_missing": "یافت نشد",
+        "st_error": "خطا",
+        "st_ready": "آماده",
+        "st_need_patch": "نیاز به پچ",
+        "st_found": "یافت شد",
+        "st_unknown_short": "نامشخص",
+        "st_agy_missing": "AGY یافت نشد",
+        "now": "اکنون: {text}",
+        "direct": "مستقیم ({why})",
+        "err_settings": "خطای تنظیمات: {err}",
+        "err_generic": "خطا: {err}",
+        "err_host_empty": "میزبان پروکسی نمی‌تواند خالی باشد",
+        "err_port_range": "پورت باید عددی بین 1 تا 65535 باشد",
+        "port_open": "پورت باز است: {url}",
+        "port_closed": "پورت بسته است: {host}:{port}",
+        "log_port_open": "بررسی پورت: {url} — باز",
+        "log_port_closed": "بررسی پورت: {host}:{port} — بسته",
+        "log_saved": "تنظیمات ذخیره شد: {path}",
+        "log_not_saved": "تنظیمات ذخیره نشد: {err}",
+        "log_refreshed": "بروزرسانی شد: تعداد اهداف — {n}",
+        "log_patch_hdr": "--- پچ ---",
+        "log_unpatch_hdr": "--- بازگردانی ---",
+        "log_launch_hdr": "--- اجرای Antigravity ---",
+        "log_no_targets": "هدفی پیدا نشد.",
+        "log_ag_missing": "Antigravity پیدا نشد",
+        "log_ls_missing": "language_server پیدا نشد",
+        "log_launched": "اجرا شد: {exe}",
+        "log_proxy": "پروکسی: {proxy}",
+        "log_proxy_direct": "مستقیم (بدون پروکسی)",
+        "log_launch_err": "خطای اجرا: {err}",
+        "log_err": "{label}: خطا: {err}",
+    },
+    "zh-Hans": {
+        "subtitle": "本地补丁 (ineligible → inexigible) 与代理启动器",
+        "targets_title": "已发现的目标",
+        "proxy_title": "代理设置 (XRAY / HTTP MIXED)",
+        "host": "主机:",
+        "port": "端口:",
+        "mode_auto": "自动 (端口 / 系统 / VPN)",
+        "mode_on": "始终使用",
+        "mode_off": "不使用代理",
+        "log_title": "日志",
+        "clear": "清空",
+        "btn_launch": "启动 Antigravity",
+        "btn_patch": "应用补丁",
+        "btn_unpatch": "还原",
+        "btn_refresh": "刷新",
+        "btn_check": "检测端口",
+        "btn_save": "保存",
+        "theme_to_light": "浅色",
+        "theme_to_dark": "深色",
+        "settings_footer": "配置文件: {path}",
+        "no_targets": "未找到目标，请检查 Antigravity / Agy CLI 安装。",
+        "st_patched": "已打补丁",
+        "st_unpatched": "未打补丁",
+        "st_mixed": "混合状态",
+        "st_unknown": "未找到字段",
+        "st_not_binary": "非二进制",
+        "st_missing": "缺失",
+        "st_error": "错误",
+        "st_ready": "就绪",
+        "st_need_patch": "需要补丁",
+        "st_found": "已找到",
+        "st_unknown_short": "未知",
+        "st_agy_missing": "未找到 AGY",
+        "now": "当前: {text}",
+        "direct": "直连 ({why})",
+        "err_settings": "设置错误: {err}",
+        "err_generic": "错误: {err}",
+        "err_host_empty": "代理主机不能为空",
+        "err_port_range": "端口必须是 1..65535 的数字",
+        "port_open": "端口已开启: {url}",
+        "port_closed": "端口未开启: {host}:{port}",
+        "log_port_open": "端口检测: {url} — 已开启",
+        "log_port_closed": "端口检测: {host}:{port} — 未开启",
+        "log_saved": "设置已保存: {path}",
+        "log_not_saved": "设置未保存: {err}",
+        "log_refreshed": "已刷新: 发现目标数 — {n}",
+        "log_patch_hdr": "--- 应用补丁 ---",
+        "log_unpatch_hdr": "--- 还原 ---",
+        "log_launch_hdr": "--- 启动 Antigravity ---",
+        "log_no_targets": "未找到目标。",
+        "log_ag_missing": "未找到 Antigravity",
+        "log_ls_missing": "未找到 language_server",
+        "log_launched": "已启动: {exe}",
+        "log_proxy": "代理: {proxy}",
+        "log_proxy_direct": "直连（不使用代理）",
+        "log_launch_err": "启动错误: {err}",
+        "log_err": "{label}: 错误: {err}",
+    },
+    "zh-Hant": {
+        "subtitle": "本地修補程式 (ineligible → inexigible) 與代理啟動器",
+        "targets_title": "已偵測的目標",
+        "proxy_title": "代理設定 (XRAY / HTTP MIXED)",
+        "host": "主機:",
+        "port": "連接埠:",
+        "mode_auto": "自動 (連接埠 / 系統 / VPN)",
+        "mode_on": "一律使用",
+        "mode_off": "不使用代理",
+        "log_title": "日誌",
+        "clear": "清除",
+        "btn_launch": "啟動 Antigravity",
+        "btn_patch": "套用修補",
+        "btn_unpatch": "還原",
+        "btn_refresh": "重新整理",
+        "btn_check": "檢查連接埠",
+        "btn_save": "儲存",
+        "theme_to_light": "淺色",
+        "theme_to_dark": "深色",
+        "settings_footer": "設定檔: {path}",
+        "no_targets": "找不到目標，請檢查 Antigravity / Agy CLI 安裝。",
+        "st_patched": "已修補",
+        "st_unpatched": "未修補",
+        "st_mixed": "混合狀態",
+        "st_unknown": "找不到欄位",
+        "st_not_binary": "非二進位檔",
+        "st_missing": "遺失",
+        "st_error": "錯誤",
+        "st_ready": "就緒",
+        "st_need_patch": "需要修補",
+        "st_found": "已找到",
+        "st_unknown_short": "未知",
+        "st_agy_missing": "找不到 AGY",
+        "now": "目前: {text}",
+        "direct": "直連 ({why})",
+        "err_settings": "設定錯誤: {err}",
+        "err_generic": "錯誤: {err}",
+        "err_host_empty": "代理主機不能為空",
+        "err_port_range": "連接埠必須為 1..65535 的數字",
+        "port_open": "連接埠已開啟: {url}",
+        "port_closed": "連接埠已關閉: {host}:{port}",
+        "log_port_open": "連接埠檢查: {url} — 已開啟",
+        "log_port_closed": "連接埠檢查: {host}:{port} — 已關閉",
+        "log_saved": "設定已儲存: {path}",
+        "log_not_saved": "設定未儲存: {err}",
+        "log_refreshed": "已重新整理: 目標數 — {n}",
+        "log_patch_hdr": "--- 套用修補 ---",
+        "log_unpatch_hdr": "--- 還原 ---",
+        "log_launch_hdr": "--- 啟動 Antigravity ---",
+        "log_no_targets": "找不到目標。",
+        "log_ag_missing": "找不到 Antigravity",
+        "log_ls_missing": "找不到 language_server",
+        "log_launched": "已啟動: {exe}",
+        "log_proxy": "代理: {proxy}",
+        "log_proxy_direct": "直連（不使用代理）",
+        "log_launch_err": "啟動錯誤: {err}",
+        "log_err": "{label}: 錯誤: {err}",
+    },
+}
+
+
+def run_gui(args) -> int:
+    _enable_dpi_awareness()
+    try:
+        import tkinter as tk
+        from tkinter import scrolledtext
+    except Exception as e:
+        print(f"tkinter недоступен: {e}. Используй команды status/patch/run.", file=sys.stderr)
+        return 1
 
     ui_font = ("Segoe UI", 9) if sys.platform == "win32" else ("SF Pro Text", 11) if sys.platform == "darwin" else ("DejaVu Sans", 9)
     ui_bold = (ui_font[0], ui_font[1], "bold")
@@ -876,9 +1232,8 @@ def run_gui(args) -> int:
 
     root = tk.Tk()
     root.title(f"{APP_NAME} v{APP_VERSION}")
-    root.geometry("860x640")
-    root.minsize(720, 520)
-    root.configure(bg=BG)
+    root.geometry("880x660")
+    root.minsize(740, 540)
 
     icon_png = _resource_path("assets/app.png")
     if icon_png:
@@ -906,430 +1261,556 @@ def run_gui(args) -> int:
     port_var = tk.StringVar(value=str(initial_port))
     mode_var = tk.StringVar(value=initial_mode)
     status_var = tk.StringVar(value="")
-    status_color_var = tk.StringVar(value=GREEN_TEXT)
+    current_lang = saved.get("lang", "ru")
+    current_theme = saved.get("theme", "dark")
+    log_history: list[str] = []
 
-    def make_btn(parent, text: str, command, bg=BTN_BG, hover=BTN_HOVER, fg=FG, bold=False) -> tk.Label:
-        btn = tk.Label(
-            parent,
-            text=text,
-            bg=bg,
-            fg=fg,
-            relief="flat",
-            bd=0,
-            highlightthickness=1,
-            highlightbackground=BORDER,
-            padx=12,
-            pady=6,
-            cursor="hand2",
-            font=ui_bold if bold else ui_font,
-        )
-        btn.bind("<Enter>", lambda _e: btn.configure(bg=hover))
-        btn.bind("<Leave>", lambda _e: btn.configure(bg=bg))
-        btn.bind("<Button-1>", lambda _e: command())
-        return btn
+    container: Optional[tk.Frame] = None
+    autosave_job: Optional[str] = None
 
-    def make_card(parent, title: Optional[str] = None) -> tk.Frame:
-        outer = tk.Frame(parent, bg=CARD, highlightthickness=1, highlightbackground=BORDER)
-        if title:
-            tk.Label(
-                outer,
-                text=title,
-                bg=CARD,
-                fg=MUTED,
-                font=ui_bold,
-                anchor="w",
-            ).pack(fill="x", padx=12, pady=(10, 4))
-        return outer
-
-    # --- Header ---
-    header = tk.Frame(root, bg=BG)
-    header.pack(fill="x", padx=14, pady=(12, 8))
-    left_hdr = tk.Frame(header, bg=BG)
-    left_hdr.pack(side="left", fill="x", expand=True)
-    title_row = tk.Frame(left_hdr, bg=BG)
-    title_row.pack(anchor="w")
-    tk.Label(title_row, text=APP_NAME, bg=BG, fg=FG, font=title_font).pack(side="left")
-    tk.Label(
-        title_row,
-        text=f" v{APP_VERSION} ",
-        bg=BTN_BG,
-        fg=MUTED,
-        font=mono_small,
-        padx=4,
-        pady=1,
-    ).pack(side="left", padx=(8, 0))
-    tk.Label(
-        left_hdr,
-        text="Локальный патч (ineligible → inexigible) и запуск с прокси",
-        bg=BG,
-        fg=MUTED,
-        font=ui_font,
-    ).pack(anchor="w", pady=(2, 0))
-
-    # --- Targets Card ---
-    targets_card = make_card(root, "ОБНАРУЖЕННЫЕ ЦЕЛИ")
-    targets_card.pack(fill="x", padx=14, pady=(0, 8))
-    targets_body = tk.Frame(targets_card, bg=CARD)
-    targets_body.pack(fill="x", padx=12, pady=(0, 10))
-
-    # --- Proxy Card ---
-    proxy_card = make_card(root, "ПРОКСИ (XRAY / HTTP MIXED)")
-    proxy_card.pack(fill="x", padx=14, pady=(0, 8))
-
-    row1 = tk.Frame(proxy_card, bg=CARD)
-    row1.pack(fill="x", padx=12, pady=(2, 6))
-    tk.Label(row1, text="Хост:", bg=CARD, fg=FG, font=ui_font).pack(side="left")
-    host_entry = tk.Entry(
-        row1, textvariable=host_var, width=22,
-        bg=INPUT_BG, fg=FG, insertbackground=FG,
-        relief="flat", highlightthickness=1, highlightbackground=BORDER, highlightcolor=ACCENT,
-        font=mono_font,
-    )
-    host_entry.pack(side="left", padx=(6, 16), ipady=3)
-    tk.Label(row1, text="Порт:", bg=CARD, fg=FG, font=ui_font).pack(side="left")
-    port_entry = tk.Entry(
-        row1, textvariable=port_var, width=8,
-        bg=INPUT_BG, fg=FG, insertbackground=FG,
-        relief="flat", highlightthickness=1, highlightbackground=BORDER, highlightcolor=ACCENT,
-        font=mono_font,
-    )
-    port_entry.pack(side="left", padx=(6, 16), ipady=3)
-
-    row2 = tk.Frame(proxy_card, bg=CARD)
-    row2.pack(fill="x", padx=12, pady=(0, 6))
-    for text, value in (
-        ("Авто (порт / система / VPN)", "auto"),
-        ("Всегда использовать", "on"),
-        ("Без прокси", "off"),
-    ):
-        tk.Radiobutton(
-            row2,
-            text=text,
-            variable=mode_var,
-            value=value,
-            bg=CARD,
-            fg=FG,
-            selectcolor=INPUT_BG,
-            activebackground=CARD,
-            activeforeground=FG,
-            font=ui_font,
-            highlightthickness=0,
-        ).pack(side="left", padx=(0, 14))
-
-    row3 = tk.Frame(proxy_card, bg=CARD)
-    row3.pack(fill="x", padx=12, pady=(0, 10))
-    status_lbl = tk.Label(row3, textvariable=status_var, bg=CARD, fg=GREEN_TEXT, font=mono_small, anchor="w")
-    status_lbl.pack(side="left", fill="x", expand=True)
-
-    # --- Actions Bar ---
-    btns = tk.Frame(root, bg=BG)
-    btns.pack(fill="x", padx=14, pady=(0, 8))
-
-    # --- Log Card ---
-    log_card = make_card(root)
-    log_card.pack(fill="both", expand=True, padx=14, pady=(0, 8))
-    log_hdr = tk.Frame(log_card, bg=CARD)
-    log_hdr.pack(fill="x", padx=12, pady=(8, 4))
-    tk.Label(log_hdr, text="ЖУРНАЛ", bg=CARD, fg=MUTED, font=ui_bold).pack(side="left")
-
-    log = scrolledtext.ScrolledText(
-        log_card,
-        height=10,
-        state="disabled",
-        bg=CARD_ALT,
-        fg=FG,
-        insertbackground=FG,
-        relief="flat",
-        bd=0,
-        font=mono_font,
-        padx=8,
-        pady=6,
-    )
-    log.pack(fill="both", expand=True, padx=12, pady=(0, 10))
-
-    def write(msg: str) -> None:
-        log.configure(state="normal")
-        log.insert("end", msg + "\n")
-        log.see("end")
-        log.configure(state="disabled")
-        root.update_idletasks()
-
-    def clear_log() -> None:
-        log.configure(state="normal")
-        log.delete("1.0", "end")
-        log.configure(state="disabled")
-
-    clear_btn = tk.Label(
-        log_hdr,
-        text="Очистить",
-        bg=CARD,
-        fg=MUTED,
-        padx=6,
-        pady=2,
-        cursor="hand2",
-        font=mono_small,
-    )
-    clear_btn.bind("<Enter>", lambda _e: clear_btn.configure(bg=BTN_BG, fg=FG))
-    clear_btn.bind("<Leave>", lambda _e: clear_btn.configure(bg=CARD, fg=MUTED))
-    clear_btn.bind("<Button-1>", lambda _e: clear_log())
-    clear_btn.pack(side="right")
+    def tr(key: str, **kwargs) -> str:
+        table = I18N.get(current_lang, I18N["ru"])
+        text = table.get(key, I18N["ru"].get(key, key))
+        return text.format(**kwargs) if kwargs else text
 
     def read_form() -> dict:
         host = host_var.get().strip()
         if not host:
-            raise ValueError("Хост прокси не может быть пустым")
+            raise ValueError(tr("err_host_empty"))
         try:
             port = int(port_var.get().strip())
         except ValueError:
-            raise ValueError("Порт должен быть числом 1..65535")
+            raise ValueError(tr("err_port_range"))
         if not (1 <= port <= 65535):
-            raise ValueError("Порт должен быть числом 1..65535")
+            raise ValueError(tr("err_port_range"))
         mode = mode_var.get()
         if mode not in ("auto", "on", "off"):
             mode = "auto"
-        return {"proxy_host": host, "proxy_port": port, "proxy_mode": mode}
+        return {
+            "proxy_host": host,
+            "proxy_port": port,
+            "proxy_mode": mode,
+            "lang": current_lang,
+            "theme": current_theme,
+        }
 
-    def describe_proxy(settings: dict) -> tuple[Optional[str], str]:
-        host, port, mode = settings["proxy_host"], settings["proxy_port"], settings["proxy_mode"]
-        proxy, why = resolve_proxy_settings(host, port, mode)
-        if proxy:
-            return proxy, f"{proxy} ({why})"
-        return None, f"напрямую ({why})"
-
-    def update_status(settings: Optional[dict] = None) -> None:
+    def persist_ui_prefs() -> None:
+        data = load_settings()
         try:
-            settings = settings or read_form()
-        except ValueError as e:
-            status_var.set(f"Ошибка настроек: {e}")
-            status_lbl.configure(fg=RED_TEXT)
-            return
-        proxy, text = describe_proxy(settings)
-        status_var.set(f"Сейчас: {text}")
-        status_lbl.configure(fg=GREEN_TEXT if proxy else AMBER_TEXT)
-
-    def save_from_form(show_log: bool = True) -> Optional[dict]:
+            data = read_form()
+        except ValueError:
+            data["lang"] = current_lang
+            data["theme"] = current_theme
         try:
-            settings = read_form()
-            path = save_settings(settings)
-        except Exception as e:
-            status_var.set(f"Ошибка: {e}")
-            status_lbl.configure(fg=RED_TEXT)
-            write(f"Настройки не сохранены: {e}")
-            return None
-        update_status(settings)
-        if show_log:
-            write(f"Настройки сохранены: {path}")
-        return settings
+            save_settings(data)
+        except OSError:
+            pass
 
-    def check_port() -> None:
-        try:
-            settings = read_form()
-            save_settings(settings)
-        except ValueError as e:
-            status_var.set(f"Ошибка настроек: {e}")
-            status_lbl.configure(fg=RED_TEXT)
-            return
-        host, port = settings["proxy_host"], settings["proxy_port"]
-        if is_port_open(host, port):
-            url = build_proxy_url(host, port)
-            status_var.set(f"Порт открыт: {url}")
-            status_lbl.configure(fg=GREEN_TEXT)
-            write(f"Проверка порта: {url} — открыт")
-        else:
-            status_var.set(f"Порт закрыт: {host}:{port}")
-            status_lbl.configure(fg=AMBER_TEXT)
-            write(f"Проверка порта: {host}:{port} — закрыт")
-
-    autosave_job: Optional[str] = None
-
-    def _run_autosave() -> None:
-        nonlocal autosave_job
-        autosave_job = None
-        try:
-            settings = read_form()
-            save_settings(settings)
-        except Exception:
-            update_status()
-            return
-        update_status(settings)
-
-    def schedule_autosave(*_args) -> None:
-        nonlocal autosave_job
+    def build_ui(is_initial: bool = False) -> None:
+        nonlocal container, autosave_job
         if autosave_job is not None:
             try:
                 root.after_cancel(autosave_job)
             except Exception:
                 pass
-        autosave_job = root.after(350, _run_autosave)
+            autosave_job = None
+        if container is not None:
+            container.destroy()
 
-    host_var.trace_add("write", schedule_autosave)
-    port_var.trace_add("write", schedule_autosave)
-    mode_var.trace_add("write", lambda *_a: _run_autosave())
-    host_entry.bind("<FocusOut>", lambda _e: _run_autosave())
-    port_entry.bind("<FocusOut>", lambda _e: _run_autosave())
-    host_entry.bind("<Return>", lambda _e: _run_autosave())
-    port_entry.bind("<Return>", lambda _e: _run_autosave())
+        pal = THEMES[current_theme]
+        BG = pal["BG"]
+        CARD = pal["CARD"]
+        CARD_ALT = pal["CARD_ALT"]
+        BORDER = pal["BORDER"]
+        FG = pal["FG"]
+        MUTED = pal["MUTED"]
+        INPUT_BG = pal["INPUT_BG"]
+        ACCENT = pal["ACCENT"]
+        ACCENT_HOVER = pal["ACCENT_HOVER"]
+        GREEN = pal["GREEN"]
+        GREEN_HOVER = pal["GREEN_HOVER"]
+        GREEN_BG = pal["GREEN_BG"]
+        GREEN_TEXT = pal["GREEN_TEXT"]
+        AMBER_BG = pal["AMBER_BG"]
+        AMBER_TEXT = pal["AMBER_TEXT"]
+        RED_BG = pal["RED_BG"]
+        RED_TEXT = pal["RED_TEXT"]
+        BLUE_BG = pal["BLUE_BG"]
+        BLUE_TEXT = pal["BLUE_TEXT"]
+        BTN_BG = pal["BTN_BG"]
+        BTN_HOVER = pal["BTN_HOVER"]
+        CLIENT_FG = pal["CLIENT_FG"]
 
-    def render_targets() -> None:
-        for child in targets_body.winfo_children():
-            child.destroy()
+        root.configure(bg=BG)
+        container = tk.Frame(root, bg=BG)
+        container.pack(fill="both", expand=True)
 
-        badge_style = {
-            "patched": ("ПРОПАТЧЕН", "#132e1e", GREEN_TEXT),
-            "unpatched": ("НЕ ПРОПАТЧЕН", "#2d2208", AMBER_TEXT),
-            "mixed": ("СМЕШАННОЕ", "#331416", RED_TEXT),
-            "unknown": ("НЕ НАЙДЕНО ПОЛЕ", BTN_BG, MUTED),
-            "not_binary": ("НЕ БИНАРНИК", BTN_BG, MUTED),
-            "missing": ("НЕ НАЙДЕН", "#331416", RED_TEXT),
-            "error": ("ОШИБКА", "#331416", RED_TEXT),
-        }
+        def make_btn(parent, text: str, command, bg=BTN_BG, hover=BTN_HOVER, fg=FG, bold=False) -> tk.Label:
+            btn = tk.Label(
+                parent,
+                text=text,
+                bg=bg,
+                fg=fg,
+                relief="flat",
+                bd=0,
+                highlightthickness=1,
+                highlightbackground=BORDER,
+                padx=12,
+                pady=6,
+                cursor="hand2",
+                font=ui_bold if bold else ui_font,
+            )
+            btn.bind("<Enter>", lambda _e: btn.configure(bg=hover))
+            btn.bind("<Leave>", lambda _e: btn.configure(bg=bg))
+            btn.bind("<Button-1>", lambda _e: command())
+            return btn
 
-        def add_target_row(client_label: str, status_text: str, status_bg: str, status_fg: str, detail: str, dim: bool = False) -> None:
-            row = tk.Frame(targets_body, bg=CARD)
-            row.pack(fill="x", pady=2)
-            tk.Label(
-                row, text=f" {client_label} ", bg=BTN_BG, fg="#c9d1d9",
-                font=mono_small, width=13, anchor="center",
-            ).pack(side="left", padx=(0, 6))
-            tk.Label(
-                row, text=f" {status_text} ", bg=status_bg, fg=status_fg,
-                font=mono_small, width=14, anchor="center",
-            ).pack(side="left", padx=(0, 10))
-            tk.Label(
-                row, text=detail,
-                bg=CARD, fg=MUTED if dim else FG, font=mono_small, anchor="w",
-            ).pack(side="left", fill="x", expand=True)
+        def make_card(parent, title: Optional[str] = None) -> tk.Frame:
+            outer = tk.Frame(parent, bg=CARD, highlightthickness=1, highlightbackground=BORDER)
+            if title:
+                tk.Label(
+                    outer,
+                    text=title,
+                    bg=CARD,
+                    fg=MUTED,
+                    font=ui_bold,
+                    anchor="w",
+                ).pack(fill="x", padx=12, pady=(10, 4))
+            return outer
 
-        ls_states: list[str] = []
-        agy_states: list[str] = []
+        # --- Header ---
+        header = tk.Frame(container, bg=BG)
+        header.pack(fill="x", padx=14, pady=(12, 8))
+        left_hdr = tk.Frame(header, bg=BG)
+        left_hdr.pack(side="left", fill="x", expand=True)
+        title_row = tk.Frame(left_hdr, bg=BG)
+        title_row.pack(anchor="w")
+        tk.Label(title_row, text=APP_NAME, bg=BG, fg=FG, font=title_font).pack(side="left")
+        tk.Label(
+            title_row,
+            text=f" v{APP_VERSION} ",
+            bg=BTN_BG,
+            fg=MUTED,
+            font=mono_small,
+            padx=4,
+            pady=1,
+        ).pack(side="left", padx=(8, 0))
+        tk.Label(
+            left_hdr,
+            text=tr("subtitle"),
+            bg=BG,
+            fg=MUTED,
+            font=ui_font,
+        ).pack(anchor="w", pady=(2, 0))
 
-        if not targets:
-            tk.Label(
-                targets_body,
-                text="Цели не найдены. Проверь установку Antigravity / Agy CLI.",
-                bg=CARD, fg=AMBER_TEXT, font=ui_font, anchor="w",
-            ).pack(fill="x", pady=2)
-        else:
-            for t in targets:
-                info = inspect_binary(t.resolved)
-                st = info["state"]
-                if t.kind == "language_server":
-                    ls_states.append(st)
-                    client_lbl = "DESKTOP LS"
-                elif t.kind == "agy":
-                    agy_states.append(st)
-                    client_lbl = "AGY CLI"
-                else:
-                    client_lbl = t.kind.upper()
-                badge_txt, badge_bg, badge_fg = badge_style.get(st, (st.upper(), BTN_BG, MUTED))
-                counts = ""
-                if st in ("patched", "unpatched", "mixed"):
-                    counts = f"  [in={info['from']}, ex={info['to']}]"
-                add_target_row(client_lbl, badge_txt, badge_bg, badge_fg, f"{t.path}{counts}")
+        right_hdr = tk.Frame(header, bg=BG)
+        right_hdr.pack(side="right", anchor="n")
 
-        exe = find_desktop_exe(args.antigravity_dir)
-        if exe:
-            if ls_states and all(st == "patched" for st in ls_states):
-                d_txt, d_bg, d_fg = "ГОТОВ", "#13233a", "#58a6ff"
-            elif ls_states and any(st in ("unpatched", "mixed") for st in ls_states):
-                d_txt, d_bg, d_fg = "НУЖЕН ПАТЧ", "#2d2208", AMBER_TEXT
-            else:
-                d_txt, d_bg, d_fg = "НАЙДЕН", "#13233a", "#58a6ff"
-            add_target_row("DESKTOP APP", d_txt, d_bg, d_fg, str(exe), dim=True)
+        def toggle_theme() -> None:
+            nonlocal current_theme
+            current_theme = "light" if current_theme == "dark" else "dark"
+            persist_ui_prefs()
+            build_ui(is_initial=False)
 
-        if agy_states and all(st == "patched" for st in agy_states):
-            ext_txt, ext_bg, ext_fg = "ПРОПАТЧЕН", "#132e1e", GREEN_TEXT
-        elif agy_states and any(st in ("unpatched", "mixed") for st in agy_states):
-            ext_txt, ext_bg, ext_fg = "НЕ ПРОПАТЧЕН", "#2d2208", AMBER_TEXT
-        elif agy_states:
-            ext_txt, ext_bg, ext_fg = "НЕИЗВЕСТНО", BTN_BG, MUTED
-        else:
-            ext_txt, ext_bg, ext_fg = "AGY НЕ НАЙДЕН", BTN_BG, MUTED
-
-        for ext in find_vscode_extensions():
-            add_target_row("VS CODE EXT", ext_txt, ext_bg, ext_fg, ext.name, dim=(ext_fg != GREEN_TEXT))
-
-    def refresh() -> None:
-        nonlocal targets
-        targets = discover_targets(args.antigravity_dir, args.language_server, args.agy)
-        render_targets()
-        update_status()
-        write(f"Обновлено: найдено целей — {len(targets)}")
-
-    def do_patch() -> None:
-        write("--- патч ---")
-        if not targets:
-            write("Цели не найдены.")
-            return
-        for t in targets:
-            try:
-                _, msg = patch_target(t, undo=False)
-                write(f"{t.label}: {msg}")
-            except Exception as e:
-                write(f"{t.label}: ОШИБКА: {e}")
-        render_targets()
-
-    def do_unpatch() -> None:
-        write("--- откат ---")
-        if not targets:
-            write("Цели не найдены.")
-            return
-        for t in targets:
-            try:
-                _, msg = patch_target(t, undo=True)
-                write(f"{t.label}: {msg}")
-            except Exception as e:
-                write(f"{t.label}: ОШИБКА: {e}")
-        render_targets()
-
-    def do_launch() -> None:
-        exe = find_desktop_exe(args.antigravity_dir)
-        if not exe:
-            write("Antigravity не найден")
-            return
-        ls_targets = [t for t in targets if t.kind == "language_server"]
-        if not ls_targets:
-            write("language_server не найден")
-            return
-        settings = save_from_form(show_log=False)
-        if settings is None:
-            return
-        write("--- запуск Antigravity ---")
-        for t in ls_targets:
-            try:
-                _, msg = patch_target(t, undo=False)
-                write(f"{t.label}: {msg}")
-            except Exception as e:
-                write(f"{t.label}: ОШИБКА: {e}")
-                render_targets()
+        def set_lang(code: str) -> None:
+            nonlocal current_lang
+            if code == current_lang:
                 return
-        render_targets()
-        proxy, why = describe_proxy(settings)
-        env = make_env(proxy)
-        try:
-            subprocess.Popen([str(exe)], env=env, cwd=str(exe.parent))
-            write(f"Запущено: {exe}")
-            write(f"Прокси: {proxy or 'не используется, напрямую'} ({why})")
-        except Exception as e:
-            write(f"Ошибка запуска: {e}")
+            current_lang = code
+            persist_ui_prefs()
+            build_ui(is_initial=False)
 
-    make_btn(btns, "Запустить Antigravity", do_launch, bg=GREEN, hover=GREEN_HOVER, fg="#ffffff", bold=True).pack(side="left", padx=(0, 8))
-    make_btn(btns, "Пропатчить", do_patch, bg=ACCENT, hover=ACCENT_HOVER, fg="#ffffff").pack(side="left", padx=(0, 8))
-    make_btn(btns, "Откатить", do_unpatch, fg=RED_TEXT).pack(side="left", padx=(0, 8))
-    make_btn(btns, "Обновить", refresh).pack(side="left", padx=(0, 8))
-    make_btn(btns, "Проверить порт", check_port).pack(side="right")
-    make_btn(btns, "Сохранить", lambda: save_from_form(True)).pack(side="right", padx=(0, 8))
+        theme_lbl = tr("theme_to_light") if current_theme == "dark" else tr("theme_to_dark")
+        make_btn(right_hdr, theme_lbl, toggle_theme).pack(side="right", padx=(6, 0))
 
-    tk.Label(
-        root,
-        text=f"Настройки: {settings_path()}",
-        bg=BG,
-        fg=MUTED,
-        font=mono_small,
-        anchor="w",
-    ).pack(fill="x", padx=14, pady=(0, 10))
+        lang_btn = tk.Menubutton(
+            right_hdr,
+            text=f"{LANG_LABELS.get(current_lang, current_lang)} ▾",
+            bg=BTN_BG,
+            fg=FG,
+            activebackground=BTN_HOVER,
+            activeforeground=FG,
+            relief="flat",
+            bd=0,
+            highlightthickness=1,
+            highlightbackground=BORDER,
+            padx=10,
+            pady=6,
+            cursor="hand2",
+            font=ui_font,
+        )
+        lang_menu = tk.Menu(lang_btn, tearoff=0, bg=CARD, fg=FG, activebackground=ACCENT, activeforeground="#ffffff")
+        for code in SUPPORTED_LANGS:
+            lang_menu.add_command(label=LANG_LABELS[code], command=lambda c=code: set_lang(c))
+        lang_btn.configure(menu=lang_menu)
+        lang_btn.pack(side="right")
 
-    refresh()
+        # --- Targets Card ---
+        targets_card = make_card(container, tr("targets_title"))
+        targets_card.pack(fill="x", padx=14, pady=(0, 8))
+        targets_body = tk.Frame(targets_card, bg=CARD)
+        targets_body.pack(fill="x", padx=12, pady=(0, 10))
+
+        # --- Proxy Card ---
+        proxy_card = make_card(container, tr("proxy_title"))
+        proxy_card.pack(fill="x", padx=14, pady=(0, 8))
+
+        row1 = tk.Frame(proxy_card, bg=CARD)
+        row1.pack(fill="x", padx=12, pady=(2, 6))
+        tk.Label(row1, text=tr("host"), bg=CARD, fg=FG, font=ui_font).pack(side="left")
+        host_entry = tk.Entry(
+            row1, textvariable=host_var, width=22,
+            bg=INPUT_BG, fg=FG, insertbackground=FG,
+            relief="flat", highlightthickness=1, highlightbackground=BORDER, highlightcolor=ACCENT,
+            font=mono_font,
+        )
+        host_entry.pack(side="left", padx=(6, 16), ipady=3)
+        tk.Label(row1, text=tr("port"), bg=CARD, fg=FG, font=ui_font).pack(side="left")
+        port_entry = tk.Entry(
+            row1, textvariable=port_var, width=8,
+            bg=INPUT_BG, fg=FG, insertbackground=FG,
+            relief="flat", highlightthickness=1, highlightbackground=BORDER, highlightcolor=ACCENT,
+            font=mono_font,
+        )
+        port_entry.pack(side="left", padx=(6, 16), ipady=3)
+
+        row2 = tk.Frame(proxy_card, bg=CARD)
+        row2.pack(fill="x", padx=12, pady=(0, 6))
+        for text, value in (
+            (tr("mode_auto"), "auto"),
+            (tr("mode_on"), "on"),
+            (tr("mode_off"), "off"),
+        ):
+            tk.Radiobutton(
+                row2,
+                text=text,
+                variable=mode_var,
+                value=value,
+                bg=CARD,
+                fg=FG,
+                selectcolor=INPUT_BG,
+                activebackground=CARD,
+                activeforeground=FG,
+                font=ui_font,
+                highlightthickness=0,
+            ).pack(side="left", padx=(0, 14))
+
+        row3 = tk.Frame(proxy_card, bg=CARD)
+        row3.pack(fill="x", padx=12, pady=(0, 10))
+        status_lbl = tk.Label(row3, textvariable=status_var, bg=CARD, fg=GREEN_TEXT, font=mono_small, anchor="w")
+        status_lbl.pack(side="left", fill="x", expand=True)
+
+        # --- Actions Bar ---
+        btns = tk.Frame(container, bg=BG)
+        btns.pack(fill="x", padx=14, pady=(0, 8))
+
+        # --- Log Card ---
+        log_card = make_card(container)
+        log_card.pack(fill="both", expand=True, padx=14, pady=(0, 8))
+        log_hdr = tk.Frame(log_card, bg=CARD)
+        log_hdr.pack(fill="x", padx=12, pady=(8, 4))
+        tk.Label(log_hdr, text=tr("log_title"), bg=CARD, fg=MUTED, font=ui_bold).pack(side="left")
+
+        log = scrolledtext.ScrolledText(
+            log_card,
+            height=10,
+            state="disabled",
+            bg=CARD_ALT,
+            fg=FG,
+            insertbackground=FG,
+            relief="flat",
+            bd=0,
+            font=mono_font,
+            padx=8,
+            pady=6,
+        )
+        log.pack(fill="both", expand=True, padx=12, pady=(0, 10))
+
+        def write(msg: str) -> None:
+            log_history.append(msg)
+            log.configure(state="normal")
+            log.insert("end", msg + "\n")
+            log.see("end")
+            log.configure(state="disabled")
+            root.update_idletasks()
+
+        def clear_log() -> None:
+            log_history.clear()
+            log.configure(state="normal")
+            log.delete("1.0", "end")
+            log.configure(state="disabled")
+
+        if log_history:
+            log.configure(state="normal")
+            log.insert("end", "\n".join(log_history) + "\n")
+            log.see("end")
+            log.configure(state="disabled")
+
+        clear_btn = tk.Label(
+            log_hdr,
+            text=tr("clear"),
+            bg=CARD,
+            fg=MUTED,
+            padx=6,
+            pady=2,
+            cursor="hand2",
+            font=mono_small,
+        )
+        clear_btn.bind("<Enter>", lambda _e: clear_btn.configure(bg=BTN_BG, fg=FG))
+        clear_btn.bind("<Leave>", lambda _e: clear_btn.configure(bg=CARD, fg=MUTED))
+        clear_btn.bind("<Button-1>", lambda _e: clear_log())
+        clear_btn.pack(side="right")
+
+        def describe_proxy(settings: dict) -> tuple[Optional[str], str]:
+            host, port, mode = settings["proxy_host"], settings["proxy_port"], settings["proxy_mode"]
+            proxy, why = resolve_proxy_settings(host, port, mode)
+            if proxy:
+                return proxy, f"{proxy} ({why})"
+            return None, tr("direct", why=why)
+
+        def update_status(settings: Optional[dict] = None) -> None:
+            try:
+                settings = settings or read_form()
+            except ValueError as e:
+                status_var.set(tr("err_settings", err=e))
+                status_lbl.configure(fg=RED_TEXT)
+                return
+            proxy, text = describe_proxy(settings)
+            status_var.set(tr("now", text=text))
+            status_lbl.configure(fg=GREEN_TEXT if proxy else AMBER_TEXT)
+
+        def save_from_form(show_log: bool = True) -> Optional[dict]:
+            try:
+                settings = read_form()
+                path = save_settings(settings)
+            except Exception as e:
+                status_var.set(tr("err_generic", err=e))
+                status_lbl.configure(fg=RED_TEXT)
+                write(tr("log_not_saved", err=e))
+                return None
+            update_status(settings)
+            if show_log:
+                write(tr("log_saved", path=path))
+            return settings
+
+        def check_port() -> None:
+            try:
+                settings = read_form()
+                save_settings(settings)
+            except ValueError as e:
+                status_var.set(tr("err_settings", err=e))
+                status_lbl.configure(fg=RED_TEXT)
+                return
+            host, port = settings["proxy_host"], settings["proxy_port"]
+            if is_port_open(host, port):
+                url = build_proxy_url(host, port)
+                status_var.set(tr("port_open", url=url))
+                status_lbl.configure(fg=GREEN_TEXT)
+                write(tr("log_port_open", url=url))
+            else:
+                status_var.set(tr("port_closed", host=host, port=port))
+                status_lbl.configure(fg=AMBER_TEXT)
+                write(tr("log_port_closed", host=host, port=port))
+
+        def _run_autosave() -> None:
+            nonlocal autosave_job
+            autosave_job = None
+            try:
+                settings = read_form()
+                save_settings(settings)
+            except Exception:
+                update_status()
+                return
+            update_status(settings)
+
+        def schedule_autosave(*_args) -> None:
+            nonlocal autosave_job
+            if autosave_job is not None:
+                try:
+                    root.after_cancel(autosave_job)
+                except Exception:
+                    pass
+            autosave_job = root.after(350, _run_autosave)
+
+        for trace_var in (host_var, port_var, mode_var):
+            for cb_info in list(trace_var.trace_info()):
+                if cb_info[0] == ("write",):
+                    trace_var.trace_remove("write", cb_info[1])
+        host_var.trace_add("write", schedule_autosave)
+        port_var.trace_add("write", schedule_autosave)
+        mode_var.trace_add("write", lambda *_a: _run_autosave())
+        host_entry.bind("<FocusOut>", lambda _e: _run_autosave())
+        port_entry.bind("<FocusOut>", lambda _e: _run_autosave())
+        host_entry.bind("<Return>", lambda _e: _run_autosave())
+        port_entry.bind("<Return>", lambda _e: _run_autosave())
+
+        def render_targets() -> None:
+            for child in targets_body.winfo_children():
+                child.destroy()
+
+            badge_style = {
+                "patched": (tr("st_patched"), GREEN_BG, GREEN_TEXT),
+                "unpatched": (tr("st_unpatched"), AMBER_BG, AMBER_TEXT),
+                "mixed": (tr("st_mixed"), RED_BG, RED_TEXT),
+                "unknown": (tr("st_unknown"), BTN_BG, MUTED),
+                "not_binary": (tr("st_not_binary"), BTN_BG, MUTED),
+                "missing": (tr("st_missing"), RED_BG, RED_TEXT),
+                "error": (tr("st_error"), RED_BG, RED_TEXT),
+            }
+
+            def add_target_row(client_label: str, status_text: str, status_bg: str, status_fg: str, detail: str, dim: bool = False) -> None:
+                row = tk.Frame(targets_body, bg=CARD)
+                row.pack(fill="x", pady=2)
+                tk.Label(
+                    row, text=f" {client_label} ", bg=BTN_BG, fg=CLIENT_FG,
+                    font=mono_small, width=13, anchor="center",
+                ).pack(side="left", padx=(0, 6))
+                tk.Label(
+                    row, text=f" {status_text} ", bg=status_bg, fg=status_fg,
+                    font=mono_small, width=14, anchor="center",
+                ).pack(side="left", padx=(0, 10))
+                tk.Label(
+                    row, text=detail,
+                    bg=CARD, fg=MUTED if dim else FG, font=mono_small, anchor="w",
+                ).pack(side="left", fill="x", expand=True)
+
+            ls_states: list[str] = []
+            agy_states: list[str] = []
+
+            if not targets:
+                tk.Label(
+                    targets_body,
+                    text=tr("no_targets"),
+                    bg=CARD, fg=AMBER_TEXT, font=ui_font, anchor="w",
+                ).pack(fill="x", pady=2)
+            else:
+                for t in targets:
+                    info = inspect_binary(t.resolved)
+                    st = info["state"]
+                    if t.kind == "language_server":
+                        ls_states.append(st)
+                        client_lbl = "DESKTOP LS"
+                    elif t.kind == "agy":
+                        agy_states.append(st)
+                        client_lbl = "AGY CLI"
+                    else:
+                        client_lbl = t.kind.upper()
+                    badge_txt, badge_bg, badge_fg = badge_style.get(st, (st.upper(), BTN_BG, MUTED))
+                    counts = ""
+                    if st in ("patched", "unpatched", "mixed"):
+                        counts = f"  [in={info['from']}, ex={info['to']}]"
+                    add_target_row(client_lbl, badge_txt, badge_bg, badge_fg, f"{t.path}{counts}")
+
+            exe = find_desktop_exe(args.antigravity_dir)
+            if exe:
+                if ls_states and all(st == "patched" for st in ls_states):
+                    d_txt, d_bg, d_fg = tr("st_ready"), BLUE_BG, BLUE_TEXT
+                elif ls_states and any(st in ("unpatched", "mixed") for st in ls_states):
+                    d_txt, d_bg, d_fg = tr("st_need_patch"), AMBER_BG, AMBER_TEXT
+                else:
+                    d_txt, d_bg, d_fg = tr("st_found"), BLUE_BG, BLUE_TEXT
+                add_target_row("DESKTOP APP", d_txt, d_bg, d_fg, str(exe), dim=True)
+
+            if agy_states and all(st == "patched" for st in agy_states):
+                ext_txt, ext_bg, ext_fg = tr("st_patched"), GREEN_BG, GREEN_TEXT
+            elif agy_states and any(st in ("unpatched", "mixed") for st in agy_states):
+                ext_txt, ext_bg, ext_fg = tr("st_unpatched"), AMBER_BG, AMBER_TEXT
+            elif agy_states:
+                ext_txt, ext_bg, ext_fg = tr("st_unknown_short"), BTN_BG, MUTED
+            else:
+                ext_txt, ext_bg, ext_fg = tr("st_agy_missing"), BTN_BG, MUTED
+
+            for ext in find_vscode_extensions():
+                add_target_row("VS CODE EXT", ext_txt, ext_bg, ext_fg, ext.name, dim=(ext_fg != GREEN_TEXT))
+
+        def refresh() -> None:
+            nonlocal targets
+            targets = discover_targets(args.antigravity_dir, args.language_server, args.agy)
+            render_targets()
+            update_status()
+            write(tr("log_refreshed", n=len(targets)))
+
+        def do_patch() -> None:
+            write(tr("log_patch_hdr"))
+            if not targets:
+                write(tr("log_no_targets"))
+                return
+            for t in targets:
+                try:
+                    _, msg = patch_target(t, undo=False)
+                    write(f"{t.label}: {msg}")
+                except Exception as e:
+                    write(tr("log_err", label=t.label, err=e))
+            render_targets()
+
+        def do_unpatch() -> None:
+            write(tr("log_unpatch_hdr"))
+            if not targets:
+                write(tr("log_no_targets"))
+                return
+            for t in targets:
+                try:
+                    _, msg = patch_target(t, undo=True)
+                    write(f"{t.label}: {msg}")
+                except Exception as e:
+                    write(tr("log_err", label=t.label, err=e))
+            render_targets()
+
+        def do_launch() -> None:
+            exe = find_desktop_exe(args.antigravity_dir)
+            if not exe:
+                write(tr("log_ag_missing"))
+                return
+            ls_targets = [t for t in targets if t.kind == "language_server"]
+            if not ls_targets:
+                write(tr("log_ls_missing"))
+                return
+            settings = save_from_form(show_log=False)
+            if settings is None:
+                return
+            write(tr("log_launch_hdr"))
+            for t in ls_targets:
+                try:
+                    _, msg = patch_target(t, undo=False)
+                    write(f"{t.label}: {msg}")
+                except Exception as e:
+                    write(tr("log_err", label=t.label, err=e))
+                    render_targets()
+                    return
+            render_targets()
+            proxy, why = describe_proxy(settings)
+            env = make_env(proxy)
+            try:
+                subprocess.Popen([str(exe)], env=env, cwd=str(exe.parent))
+                write(tr("log_launched", exe=exe))
+                p_desc = f"{proxy} ({why})" if proxy else tr("log_proxy_direct")
+                write(tr("log_proxy", proxy=p_desc))
+            except Exception as e:
+                write(tr("log_launch_err", err=e))
+
+        make_btn(btns, tr("btn_launch"), do_launch, bg=GREEN, hover=GREEN_HOVER, fg="#ffffff", bold=True).pack(side="left", padx=(0, 8))
+        make_btn(btns, tr("btn_patch"), do_patch, bg=ACCENT, hover=ACCENT_HOVER, fg="#ffffff").pack(side="left", padx=(0, 8))
+        make_btn(btns, tr("btn_unpatch"), do_unpatch, fg=RED_TEXT).pack(side="left", padx=(0, 8))
+        make_btn(btns, tr("btn_refresh"), refresh).pack(side="left", padx=(0, 8))
+        make_btn(btns, tr("btn_check"), check_port).pack(side="right")
+        make_btn(btns, tr("btn_save"), lambda: save_from_form(True)).pack(side="right", padx=(0, 8))
+
+        tk.Label(
+            container,
+            text=tr("settings_footer", path=settings_path()),
+            bg=BG,
+            fg=MUTED,
+            font=mono_small,
+            anchor="w",
+        ).pack(fill="x", padx=14, pady=(0, 10))
+
+        if is_initial:
+            refresh()
+        else:
+            render_targets()
+            update_status()
+
+    build_ui(is_initial=True)
     root.mainloop()
     return 0
 
