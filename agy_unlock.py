@@ -28,7 +28,7 @@ from pathlib import Path
 from typing import Optional
 
 APP_NAME = "Agy Unlock"
-APP_VERSION = "1.1.1"
+APP_VERSION = "1.1.2"
 FIELD_FROM = b"ineligible"
 FIELD_TO = b"inexigible"
 DEFAULT_PROXY_HOST = "127.0.0.1"
@@ -1219,16 +1219,26 @@ def run_gui(args) -> int:
             ).pack(side="left", padx=(0, 8))
             tk.Label(row, text=str(exe), bg=CARD, fg=MUTED, font=mono_small, anchor="w").pack(side="left")
 
+        agy_states = [inspect_binary(t.resolved)["state"] for t in targets if t.kind == "agy"]
+        if agy_states and all(st == "patched" for st in agy_states):
+            ext_bg, ext_fg, ext_note = "#132e1e", GREEN_TEXT, "agy пропатчен"
+        elif agy_states and any(st in ("unpatched", "mixed") for st in agy_states):
+            ext_bg, ext_fg, ext_note = "#2d2208", AMBER_TEXT, "agy не пропатчен"
+        elif agy_states:
+            ext_bg, ext_fg, ext_note = BTN_BG, MUTED, "статус agy неизвестен"
+        else:
+            ext_bg, ext_fg, ext_note = BTN_BG, MUTED, "agy не найден"
+
         for ext in find_vscode_extensions():
             row = tk.Frame(targets_body, bg=CARD)
             row.pack(fill="x", pady=2)
             tk.Label(
-                row, text=" VS CODE EXT ", bg=BTN_BG, fg=MUTED,
+                row, text=" VS CODE EXT ", bg=ext_bg, fg=ext_fg,
                 font=mono_small, width=15, anchor="center",
             ).pack(side="left", padx=(0, 8))
             tk.Label(
-                row, text=f"{ext.name} (использует agy)",
-                bg=CARD, fg=MUTED, font=mono_small, anchor="w",
+                row, text=f"{ext.name} ({ext_note})",
+                bg=CARD, fg=FG if ext_fg == GREEN_TEXT else MUTED, font=mono_small, anchor="w",
             ).pack(side="left")
 
     def refresh() -> None:
