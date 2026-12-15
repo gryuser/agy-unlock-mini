@@ -27,6 +27,8 @@ from dataclasses import dataclass
 from pathlib import Path
 from typing import Optional
 
+APP_NAME = "Agy Unlock"
+APP_VERSION = "1.1.0"
 FIELD_FROM = b"ineligible"
 FIELD_TO = b"inexigible"
 DEFAULT_PROXY_HOST = "127.0.0.1"
@@ -56,10 +58,46 @@ class Target:
 # Настройки (порт/режим прокси)
 # ---------------------------------------------------------------------------
 
+def _is_dir_writable(directory: Path) -> bool:
+    try:
+        directory.mkdir(parents=True, exist_ok=True)
+        probe = directory / f".agy-write-test-{os.getpid()}"
+        probe.write_text("", encoding="utf-8")
+        probe.unlink()
+        return True
+    except OSError:
+        return False
+
+
+def _resource_path(rel: str) -> Optional[Path]:
+    base = Path(getattr(sys, "_MEIPASS", Path(__file__).resolve().parent))
+    candidate = base / rel
+    if candidate.is_file():
+        return candidate
+    return None
+
+
 def settings_path() -> Path:
     env = os.environ.get("AGY_UNLOCK_SETTINGS")
     if env:
         return Path(env).expanduser()
+    if getattr(sys, "frozen", False):
+        exe_dir = Path(sys.executable).resolve().parent
+        if sys.platform == "darwin":
+            return Path.home() / "Library" / "Application Support" / "AgyUnlock" / SETTINGS_FILE_NAME
+        if sys.platform == "win32":
+            portable = exe_dir / SETTINGS_FILE_NAME
+            if portable.is_file() or _is_dir_writable(exe_dir):
+                return portable
+            local_app = os.environ.get("LOCALAPPDATA")
+            base = Path(local_app) if local_app else (Path.home() / "AppData" / "Local")
+            return base / "AgyUnlock" / SETTINGS_FILE_NAME
+        portable = exe_dir / SETTINGS_FILE_NAME
+        if portable.is_file() or _is_dir_writable(exe_dir):
+            return portable
+        xdg = os.environ.get("XDG_CONFIG_HOME")
+        base = Path(xdg) if xdg else (Path.home() / ".config")
+        return base / "agy-unlock" / SETTINGS_FILE_NAME
     return Path(__file__).resolve().with_name(SETTINGS_FILE_NAME)
 
 
@@ -102,6 +140,7 @@ def load_settings() -> dict:
 def save_settings(settings: dict) -> Path:
     data = _validate_settings(settings)
     path = settings_path()
+    path.parent.mkdir(parents=True, exist_ok=True)
     tmp = path.with_name(path.name + f".{os.getpid()}.tmp")
     tmp.write_text(json.dumps(data, ensure_ascii=False, indent=2) + "\n", encoding="utf-8")
     os.replace(tmp, path)
@@ -777,10 +816,36 @@ def print_status(targets: list[Target], as_json: bool = False, show_desktop: boo
 
 
 # ---------------------------------------------------------------------------
-# Мини-GUI (tkinter) — опционально
+# GUI (tkinter — строгий тёмный интерфейс без внешних зависимостей)
 # ---------------------------------------------------------------------------
 
+def _enable_dpi_awareness() -> None:
+    if sys.platform != "win32":
+        return
+    try:
+        import ctypes
+        ctypes.windll.shcore.SetProcessDpiAwareness(1)
+    except Exception:
+        try:
+            import ctypes
+            ctypes.windll.user32.SetProcessDPIAware()
+        except Exception:
+            pass
+
+
+def _can_start_gui() -> bool:
+    if sys.platform not in ("win32", "darwin"):
+        if not (os.environ.get("DISPLAY") or os.environ.get("WAYLAND_DISPLAY")):
+            return False
+    try:
+        import tkinter  # noqa: F401
+        return True
+    except Exception:
+        return False
+
+
 def run_gui(args) -> int:
+    _enable_dpi_awareness()
     try:
         import tkinter as tk
         from tkinter import scrolledtext
@@ -788,10 +853,51 @@ def run_gui(args) -> int:
         print(f"tkinter недоступен: {e}. Используй команды status/patch/run.", file=sys.stderr)
         return 1
 
+    # Строгая палитра (GitHub Dark / Python-minimal)
+    BG = "#0d1117"
+    CARD = "#161b22"
+    CARD_ALT = "#090c10"
+    BORDER = "#30363d"
+    FG = "#e6edf3"
+    MUTED = "#8b949e"
+    INPUT_BG = "#0d1117"
+    ACCENT = "#1f6feb"
+    ACCENT_HOVER = "#388bfd"
+    GREEN = "#238636"
+    GREEN_HOVER = "#2ea043"
+    GREEN_TEXT = "#3fb950"
+    AMBER_TEXT = "#d29922"
+    RED_TEXT = "#f85149"
+    BTN_BG = "#21262d"
+    BTN_HOVER = "#30363d"
+
+    ui_font = ("Segoe UI", 9) if sys.platform == "win32" else ("SF Pro Text", 11) if sys.platform == "darwin" else ("DejaVu Sans", 9)
+    ui_bold = (ui_font[0], ui_font[1], "bold")
+    title_font = (ui_font[0], ui_font[1] + 4, "bold")
+    mono_font = ("Consolas", 9) if sys.platform == "win32" else ("Menlo", 11) if sys.platform == "darwin" else ("DejaVu Sans Mono", 9)
+    mono_small = (mono_font[0], max(8, mono_font[1] - 1))
+
     root = tk.Tk()
-    root.title("Agy Unlock Mini")
-    root.geometry("800x560")
-    root.minsize(660, 460)
+    root.title(f"{APP_NAME} v{APP_VERSION}")
+    root.geometry("860x640")
+    root.minsize(720, 520)
+    root.configure(bg=BG)
+
+    icon_png = _resource_path("assets/app.png")
+    if icon_png:
+        try:
+            img = tk.PhotoImage(file=str(icon_png))
+            root.iconphoto(True, img)
+            root._icon_ref = img  # prevent GC
+        except Exception:
+            pass
+    if sys.platform == "win32":
+        icon_ico = _resource_path("assets/app.ico")
+        if icon_ico:
+            try:
+                root.iconbitmap(default=str(icon_ico))
+            except Exception:
+                pass
 
     targets = discover_targets(args.antigravity_dir, args.language_server, args.agy)
     saved = load_settings()
@@ -803,32 +909,149 @@ def run_gui(args) -> int:
     port_var = tk.StringVar(value=str(initial_port))
     mode_var = tk.StringVar(value=initial_mode)
     status_var = tk.StringVar(value="")
+    status_color_var = tk.StringVar(value=GREEN_TEXT)
 
-    settings_box = tk.LabelFrame(root, text="Настройки прокси (Xray / HTTP mixed)", padx=10, pady=8)
-    settings_box.pack(fill="x", padx=10, pady=(10, 6))
+    def make_btn(parent, text: str, command, bg=BTN_BG, hover=BTN_HOVER, fg=FG, bold=False) -> tk.Button:
+        btn = tk.Button(
+            parent,
+            text=text,
+            command=command,
+            bg=bg,
+            fg=fg,
+            activebackground=hover,
+            activeforeground=fg,
+            relief="flat",
+            bd=0,
+            highlightthickness=1,
+            highlightbackground=BORDER,
+            highlightcolor=ACCENT,
+            padx=12,
+            pady=6,
+            cursor="hand2",
+            font=ui_bold if bold else ui_font,
+        )
+        btn.bind("<Enter>", lambda _e: btn.configure(bg=hover))
+        btn.bind("<Leave>", lambda _e: btn.configure(bg=bg))
+        return btn
 
-    row1 = tk.Frame(settings_box)
-    row1.pack(fill="x")
-    tk.Label(row1, text="Хост:").pack(side="left")
-    tk.Entry(row1, textvariable=host_var, width=20).pack(side="left", padx=(4, 14))
-    tk.Label(row1, text="Порт:").pack(side="left")
-    tk.Spinbox(row1, from_=1, to=65535, textvariable=port_var, width=8).pack(side="left", padx=(4, 14))
+    def make_card(parent, title: Optional[str] = None) -> tk.Frame:
+        outer = tk.Frame(parent, bg=CARD, highlightthickness=1, highlightbackground=BORDER)
+        if title:
+            tk.Label(
+                outer,
+                text=title,
+                bg=CARD,
+                fg=MUTED,
+                font=ui_bold,
+                anchor="w",
+            ).pack(fill="x", padx=12, pady=(10, 4))
+        return outer
 
-    row2 = tk.Frame(settings_box)
-    row2.pack(fill="x", pady=(6, 0))
+    # --- Header ---
+    header = tk.Frame(root, bg=BG)
+    header.pack(fill="x", padx=14, pady=(12, 8))
+    left_hdr = tk.Frame(header, bg=BG)
+    left_hdr.pack(side="left", fill="x", expand=True)
+    title_row = tk.Frame(left_hdr, bg=BG)
+    title_row.pack(anchor="w")
+    tk.Label(title_row, text=APP_NAME, bg=BG, fg=FG, font=title_font).pack(side="left")
+    tk.Label(
+        title_row,
+        text=f" v{APP_VERSION} ",
+        bg=BTN_BG,
+        fg=MUTED,
+        font=mono_small,
+        padx=4,
+        pady=1,
+    ).pack(side="left", padx=(8, 0))
+    tk.Label(
+        left_hdr,
+        text="Локальный патч (ineligible → inexigible) и запуск с прокси",
+        bg=BG,
+        fg=MUTED,
+        font=ui_font,
+    ).pack(anchor="w", pady=(2, 0))
+
+    # --- Targets Card ---
+    targets_card = make_card(root, "ОБНАРУЖЕННЫЕ ЦЕЛИ")
+    targets_card.pack(fill="x", padx=14, pady=(0, 8))
+    targets_body = tk.Frame(targets_card, bg=CARD)
+    targets_body.pack(fill="x", padx=12, pady=(0, 10))
+
+    # --- Proxy Card ---
+    proxy_card = make_card(root, "ПРОКСИ (XRAY / HTTP MIXED)")
+    proxy_card.pack(fill="x", padx=14, pady=(0, 8))
+
+    row1 = tk.Frame(proxy_card, bg=CARD)
+    row1.pack(fill="x", padx=12, pady=(2, 6))
+    tk.Label(row1, text="Хост:", bg=CARD, fg=FG, font=ui_font).pack(side="left")
+    host_entry = tk.Entry(
+        row1, textvariable=host_var, width=22,
+        bg=INPUT_BG, fg=FG, insertbackground=FG,
+        relief="flat", highlightthickness=1, highlightbackground=BORDER, highlightcolor=ACCENT,
+        font=mono_font,
+    )
+    host_entry.pack(side="left", padx=(6, 16), ipady=3)
+    tk.Label(row1, text="Порт:", bg=CARD, fg=FG, font=ui_font).pack(side="left")
+    port_entry = tk.Entry(
+        row1, textvariable=port_var, width=8,
+        bg=INPUT_BG, fg=FG, insertbackground=FG,
+        relief="flat", highlightthickness=1, highlightbackground=BORDER, highlightcolor=ACCENT,
+        font=mono_font,
+    )
+    port_entry.pack(side="left", padx=(6, 16), ipady=3)
+
+    row2 = tk.Frame(proxy_card, bg=CARD)
+    row2.pack(fill="x", padx=12, pady=(0, 6))
     for text, value in (
         ("Авто (порт / система / VPN)", "auto"),
         ("Всегда использовать", "on"),
         ("Без прокси", "off"),
     ):
-        tk.Radiobutton(row2, text=text, variable=mode_var, value=value).pack(side="left", padx=(0, 8))
+        tk.Radiobutton(
+            row2,
+            text=text,
+            variable=mode_var,
+            value=value,
+            bg=CARD,
+            fg=FG,
+            selectcolor=INPUT_BG,
+            activebackground=CARD,
+            activeforeground=FG,
+            font=ui_font,
+            highlightthickness=0,
+        ).pack(side="left", padx=(0, 14))
 
-    row3 = tk.Frame(settings_box)
-    row3.pack(fill="x", pady=(6, 0))
-    tk.Label(row3, textvariable=status_var, anchor="w", fg="#0a5").pack(side="left", fill="x", expand=True)
+    row3 = tk.Frame(proxy_card, bg=CARD)
+    row3.pack(fill="x", padx=12, pady=(0, 10))
+    status_lbl = tk.Label(row3, textvariable=status_var, bg=CARD, fg=GREEN_TEXT, font=mono_small, anchor="w")
+    status_lbl.pack(side="left", fill="x", expand=True)
 
-    log = scrolledtext.ScrolledText(root, height=14, state="disabled", font=("Consolas", 9))
-    log.pack(fill="both", expand=True, padx=10, pady=(0, 8))
+    # --- Actions Bar ---
+    btns = tk.Frame(root, bg=BG)
+    btns.pack(fill="x", padx=14, pady=(0, 8))
+
+    # --- Log Card ---
+    log_card = make_card(root)
+    log_card.pack(fill="both", expand=True, padx=14, pady=(0, 8))
+    log_hdr = tk.Frame(log_card, bg=CARD)
+    log_hdr.pack(fill="x", padx=12, pady=(8, 4))
+    tk.Label(log_hdr, text="ЖУРНАЛ", bg=CARD, fg=MUTED, font=ui_bold).pack(side="left")
+
+    log = scrolledtext.ScrolledText(
+        log_card,
+        height=10,
+        state="disabled",
+        bg=CARD_ALT,
+        fg=FG,
+        insertbackground=FG,
+        relief="flat",
+        bd=0,
+        font=mono_font,
+        padx=8,
+        pady=6,
+    )
+    log.pack(fill="both", expand=True, padx=12, pady=(0, 10))
 
     def write(msg: str) -> None:
         log.configure(state="normal")
@@ -836,6 +1059,25 @@ def run_gui(args) -> int:
         log.see("end")
         log.configure(state="disabled")
         root.update_idletasks()
+
+    def clear_log() -> None:
+        log.configure(state="normal")
+        log.delete("1.0", "end")
+        log.configure(state="disabled")
+
+    tk.Button(
+        log_hdr,
+        text="Очистить",
+        command=clear_log,
+        bg=CARD,
+        fg=MUTED,
+        activebackground=BTN_BG,
+        activeforeground=FG,
+        relief="flat",
+        bd=0,
+        cursor="hand2",
+        font=mono_small,
+    ).pack(side="right")
 
     def read_form() -> dict:
         host = host_var.get().strip()
@@ -864,9 +1106,11 @@ def run_gui(args) -> int:
             settings = settings or read_form()
         except ValueError as e:
             status_var.set(f"Ошибка настроек: {e}")
+            status_lbl.configure(fg=RED_TEXT)
             return
-        _, text = describe_proxy(settings)
+        proxy, text = describe_proxy(settings)
         status_var.set(f"Сейчас: {text}")
+        status_lbl.configure(fg=GREEN_TEXT if proxy else AMBER_TEXT)
 
     def save_from_form(show_log: bool = True) -> Optional[dict]:
         try:
@@ -874,6 +1118,7 @@ def run_gui(args) -> int:
             path = save_settings(settings)
         except Exception as e:
             status_var.set(f"Ошибка: {e}")
+            status_lbl.configure(fg=RED_TEXT)
             write(f"Настройки не сохранены: {e}")
             return None
         update_status(settings)
@@ -886,59 +1131,117 @@ def run_gui(args) -> int:
             settings = read_form()
         except ValueError as e:
             status_var.set(f"Ошибка настроек: {e}")
+            status_lbl.configure(fg=RED_TEXT)
             return
         host, port = settings["proxy_host"], settings["proxy_port"]
         if is_port_open(host, port):
-            status_var.set(f"Порт открыт: {build_proxy_url(host, port)}")
-            write(f"Проверка порта: {build_proxy_url(host, port)} — открыт")
+            url = build_proxy_url(host, port)
+            status_var.set(f"Порт открыт: {url}")
+            status_lbl.configure(fg=GREEN_TEXT)
+            write(f"Проверка порта: {url} — открыт")
         else:
             status_var.set(f"Порт закрыт: {host}:{port}")
+            status_lbl.configure(fg=AMBER_TEXT)
             write(f"Проверка порта: {host}:{port} — закрыт")
-        # keep radiobutton/status from stale value if mode auto
+
+    def render_targets() -> None:
+        for child in targets_body.winfo_children():
+            child.destroy()
+
+        badge_style = {
+            "patched": ("ПРОПАТЧЕН", "#132e1e", GREEN_TEXT),
+            "unpatched": ("НЕ ПРОПАТЧЕН", "#2d2208", AMBER_TEXT),
+            "mixed": ("СМЕШАННОЕ", "#331416", RED_TEXT),
+            "unknown": ("НЕ НАЙДЕНО ПОЛЕ", BTN_BG, MUTED),
+            "not_binary": ("НЕ БИНАРНИК", BTN_BG, MUTED),
+            "missing": ("НЕ НАЙДЕН", "#331416", RED_TEXT),
+            "error": ("ОШИБКА", "#331416", RED_TEXT),
+        }
+
+        if not targets:
+            tk.Label(
+                targets_body,
+                text="Цели не найдены. Проверь установку Antigravity / Agy CLI.",
+                bg=CARD, fg=AMBER_TEXT, font=ui_font, anchor="w",
+            ).pack(fill="x", pady=2)
+        else:
+            for t in targets:
+                info = inspect_binary(t.resolved)
+                st = info["state"]
+                badge_txt, badge_bg, badge_fg = badge_style.get(st, (st.upper(), BTN_BG, MUTED))
+                row = tk.Frame(targets_body, bg=CARD)
+                row.pack(fill="x", pady=2)
+                tk.Label(
+                    row, text=f" {badge_txt} ", bg=badge_bg, fg=badge_fg,
+                    font=mono_small, width=15, anchor="center",
+                ).pack(side="left", padx=(0, 8))
+                counts = ""
+                if st in ("patched", "unpatched", "mixed"):
+                    counts = f"  [in={info['from']}, ex={info['to']}]"
+                tk.Label(
+                    row, text=f"{t.kind}: {t.path}{counts}",
+                    bg=CARD, fg=FG, font=mono_small, anchor="w",
+                ).pack(side="left", fill="x", expand=True)
+
+        exe = find_desktop_exe(args.antigravity_dir)
+        if exe:
+            row = tk.Frame(targets_body, bg=CARD)
+            row.pack(fill="x", pady=2)
+            tk.Label(
+                row, text=" DESKTOP ", bg="#13233a", fg="#58a6ff",
+                font=mono_small, width=15, anchor="center",
+            ).pack(side="left", padx=(0, 8))
+            tk.Label(row, text=str(exe), bg=CARD, fg=MUTED, font=mono_small, anchor="w").pack(side="left")
+
+        for ext in find_vscode_extensions():
+            row = tk.Frame(targets_body, bg=CARD)
+            row.pack(fill="x", pady=2)
+            tk.Label(
+                row, text=" VS CODE EXT ", bg=BTN_BG, fg=MUTED,
+                font=mono_small, width=15, anchor="center",
+            ).pack(side="left", padx=(0, 8))
+            tk.Label(
+                row, text=f"{ext.name} (использует agy)",
+                bg=CARD, fg=MUTED, font=mono_small, anchor="w",
+            ).pack(side="left")
 
     def refresh() -> None:
         nonlocal targets
         targets = discover_targets(args.antigravity_dir, args.language_server, args.agy)
-        log.configure(state="normal")
-        log.delete("1.0", "end")
-        log.configure(state="disabled")
-        if not targets:
-            write("Ничего не найдено. Проверь установку Antigravity/Agy.")
-        for t in targets:
-            info = inspect_binary(t.resolved)
-            label = STATE_RU.get(info["state"], info["state"])
-            write(f"[{label}] {t.kind}: {t.path}")
-            if info["state"] in ("patched", "unpatched", "mixed"):
-                write(f"    ineligible={info['from']}, inexigible={info['to']}")
-        exe = find_desktop_exe(args.antigravity_dir)
-        if exe:
-            write(f"[desktop] {exe}")
-        for ext in find_vscode_extensions():
-            write(f"[vs code extension] {ext.name} — использует ~/.gemini/bin/agy.exe")
+        render_targets()
         update_status()
+        write(f"Обновлено: найдено целей — {len(targets)}")
 
     def do_patch() -> None:
         write("--- патч ---")
+        if not targets:
+            write("Цели не найдены.")
+            return
         for t in targets:
             try:
                 _, msg = patch_target(t, undo=False)
                 write(f"{t.label}: {msg}")
             except Exception as e:
                 write(f"{t.label}: ОШИБКА: {e}")
+        render_targets()
 
     def do_unpatch() -> None:
         write("--- откат ---")
+        if not targets:
+            write("Цели не найдены.")
+            return
         for t in targets:
             try:
                 _, msg = patch_target(t, undo=True)
                 write(f"{t.label}: {msg}")
             except Exception as e:
                 write(f"{t.label}: ОШИБКА: {e}")
+        render_targets()
 
     def do_launch() -> None:
         exe = find_desktop_exe(args.antigravity_dir)
         if not exe:
-            write("Antigravity.exe не найден")
+            write("Antigravity не найден")
             return
         ls_targets = [t for t in targets if t.kind == "language_server"]
         if not ls_targets:
@@ -954,7 +1257,9 @@ def run_gui(args) -> int:
                 write(f"{t.label}: {msg}")
             except Exception as e:
                 write(f"{t.label}: ОШИБКА: {e}")
+                render_targets()
                 return
+        render_targets()
         proxy, why = describe_proxy(settings)
         env = make_env(proxy)
         try:
@@ -964,23 +1269,54 @@ def run_gui(args) -> int:
         except Exception as e:
             write(f"Ошибка запуска: {e}")
 
-    btns = tk.Frame(root, padx=10)
-    btns.pack(fill="x", pady=(0, 8))
-    for text, cmd in (
-        ("Сохранить настройки", lambda: save_from_form(True)),
-        ("Проверить порт", check_port),
-        ("Обновить", refresh),
-        ("Пропатчить", do_patch),
-        ("Откатить", do_unpatch),
-        ("Запустить Antigravity", do_launch),
-    ):
-        tk.Button(btns, text=text, command=cmd, padx=10, pady=4).pack(side="left", padx=(0, 6))
-    tk.Label(root, text="Настройки хранятся в agy_unlock_settings.json рядом со скриптом. "
-                        "Agy CLI: python agy_unlock.py run cli -- <аргументы agy>",
-             anchor="w", fg="#666").pack(fill="x", padx=10, pady=(0, 6))
+    make_btn(btns, "Запустить Antigravity", do_launch, bg=GREEN, hover=GREEN_HOVER, fg="#ffffff", bold=True).pack(side="left", padx=(0, 8))
+    make_btn(btns, "Пропатчить", do_patch, bg=ACCENT, hover=ACCENT_HOVER, fg="#ffffff").pack(side="left", padx=(0, 8))
+    make_btn(btns, "Откатить", do_unpatch, fg=RED_TEXT).pack(side="left", padx=(0, 8))
+    make_btn(btns, "Обновить", refresh).pack(side="left", padx=(0, 8))
+    make_btn(btns, "Проверить порт", check_port).pack(side="right")
+    make_btn(btns, "Сохранить", lambda: save_from_form(True)).pack(side="right", padx=(0, 8))
+
+    tk.Label(
+        root,
+        text=f"Настройки: {settings_path()}",
+        bg=BG,
+        fg=MUTED,
+        font=mono_small,
+        anchor="w",
+    ).pack(fill="x", padx=14, pady=(0, 10))
 
     refresh()
     root.mainloop()
+    return 0
+
+
+# ---------------------------------------------------------------------------
+# Smoke test (для CI)
+# ---------------------------------------------------------------------------
+
+def _run_smoke_test(args) -> int:
+    targets = discover_targets(args.antigravity_dir, args.language_server, args.agy)
+    settings = load_settings()
+    saved_to = save_settings(settings)
+    proxy, why = resolve_proxy(args)
+    gui_ok = _can_start_gui()
+    report = {
+        "app": APP_NAME,
+        "version": APP_VERSION,
+        "frozen": bool(getattr(sys, "frozen", False)),
+        "platform": sys.platform,
+        "settings_path": str(saved_to),
+        "targets_count": len(targets),
+        "proxy": proxy,
+        "proxy_reason": why,
+        "gui_available": gui_ok,
+    }
+    report_path = getattr(args, "smoke_report", None)
+    if report_path:
+        rp = Path(report_path)
+        rp.parent.mkdir(parents=True, exist_ok=True)
+        rp.write_text(json.dumps(report, ensure_ascii=False, indent=2) + "\n", encoding="utf-8")
+    print(json.dumps(report, ensure_ascii=False, indent=2))
     return 0
 
 
@@ -991,8 +1327,8 @@ def run_gui(args) -> int:
 def build_parser() -> argparse.ArgumentParser:
     p = argparse.ArgumentParser(
         prog="agy_unlock.py",
-        description="Мини-разблокировщик Antigravity / Agy CLI (ineligible -> inexigible).",
-        epilog=f"Настройки прокси читаются из {SETTINGS_FILE_NAME} рядом со скриптом "
+        description="Agy Unlock — локальный разблокировщик Antigravity / Agy CLI (ineligible -> inexigible).",
+        epilog=f"Без аргументов запускается GUI. Настройки: {SETTINGS_FILE_NAME} "
                f"(по умолчанию {DEFAULT_PROXY_HOST}:{DEFAULT_PROXY_PORT}, режим auto).",
     )
     p.add_argument("--antigravity-dir", help="папка установки Antigravity (где resources/bin)")
@@ -1004,7 +1340,9 @@ def build_parser() -> argparse.ArgumentParser:
     p.add_argument("--port", type=int, help="порт прокси для режима auto/on (перекрывает настройки)")
     p.add_argument("--proxy-mode", choices=["auto", "on", "off"], help="режим прокси (перекрывает настройки)")
     p.add_argument("--json", action="store_true", help="вывод status в JSON")
-    p.add_argument("command", choices=["status", "patch", "unpatch", "run", "gui", "help"], nargs="?", default="status")
+    p.add_argument("--smoke-test", action="store_true", help="проверка запуска (для CI)")
+    p.add_argument("--smoke-report", help="путь для JSON-отчёта --smoke-test")
+    p.add_argument("command", choices=["status", "patch", "unpatch", "run", "gui", "help"], nargs="?", default=None)
     p.add_argument("rest", nargs=argparse.REMAINDER, help="для run: [desktop|cli] [-- аргументы agy]")
     return p
 
@@ -1026,9 +1364,17 @@ def main(argv: Optional[list[str]] = None) -> int:
     parser = build_parser()
     args = parser.parse_args(argv)
 
-    if args.command in ("help",):
+    if args.smoke_test:
+        return _run_smoke_test(args)
+
+    if args.command == "help":
         parser.print_help()
         return 0
+
+    if args.command is None:
+        if _can_start_gui():
+            return run_gui(args)
+        args.command = "status"
 
     if args.command == "gui":
         return run_gui(args)

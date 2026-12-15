@@ -1,0 +1,113 @@
+import json
+import os
+import sys
+import tempfile
+import unittest
+from pathlib import Path
+from unittest import mock
+
+sys.path.insert(0, str(Path(__file__).resolve().parent.parent))
+
+import agy_unlock
+
+
+class TestSettings(unittest.TestCase):
+    def test_validate_and_roundtrip(self) -> None:
+        with tempfile.TemporaryDirectory() as td:
+            cfg = Path(td) / "nested" / "settings.json"
+            with mock.patch.dict(os.environ, {"AGY_UNLOCK_SETTINGS": str(cfg)}):
+                saved_path = agy_unlock.save_settings({
+                    "proxy_host": " 127.0.0.1 ",
+                    "proxy_port": "10809",
+                    "proxy_mode": "on",
+                })
+                self.assertEqual(saved_path, cfg)
+                loaded = agy_unlock.load_settings()
+                self.assertEqual(loaded, {
+                    "proxy_host": "127.0.0.1",
+                    "proxy_port": 10809,
+                    "proxy_mode": "on",
+                })
+
+    def test_invalid_settings_fallback(self) -> None:
+        out = agy_unlock._validate_settings({
+            "proxy_host": "",
+            "proxy_port": 99999,
+            "proxy_mode": "bogus",
+        })
+        self.assertEqual(out, agy_unlock.default_settings())
+
+
+class TestProxyHelpers(unittest.TestCase):
+    def test_build_proxy_url(self) -> None:
+        self.assertEqual(agy_unlock.build_proxy_url("127.0.0.1", 8000), "http://127.0.0.1:8000")
+        self.assertEqual(agy_unlock.build_proxy_url("socks5://127.0.0.1", 1080), "socks5://127.0.0.1:1080")
+        self.assertEqual(agy_unlock.build_proxy_url("http://127.0.0.1:9000", 8000), "http://127.0.0.1:9000")
+
+    def test_pick_windows_proxy(self) -> None:
+        self.assertEqual(agy_unlock._pick_windows_proxy("127.0.0.1:8000"), "http://127.0.0.1:8000")
+        self.assertEqual(
+            agy_unlock._pick_windows_proxy("http=127.0.0.1:8080;https=127.0.0.1:8443"),
+            "http://127.0.0.1:8443",
+        )
+        self.assertEqual(agy_unlock._pick_windows_proxy("socks=127.0.0.1:1080"), "socks5://127.0.0.1:1080")
+
+    def test_resolve_proxy_modes(self) -> None:
+        proxy, _ = agy_unlock.resolve_proxy_settings("127.0.0.1", 8000, "off")
+        self.assertIsNone(proxy)
+
+        with mock.patch.object(agy_unlock, "is_port_open", return_value=False):
+            proxy_on, _ = agy_unlock.resolve_proxy_settings("127.0.0.1", 8000, "on")
+            self.assertEqual(proxy_on, "http://127.0.0.1:8000")
+
+
+class TestBinaryPatch(unittest.TestCase):
+    def test_patch_and_unpatch_roundtrip(self) -> None:
+        with tempfile.TemporaryDirectory() as td:
+            bin_path = Path(td) / "language_server.exe"
+            original = b"MZ" + b"\x00" * 64 + b"foo_ineligible_bar_ineligible_baz"
+            bin_path.write_bytes(original)
+
+            target = agy_unlock.Target(
+                kind="language_server",
+                label="language_server.exe",
+                path=bin_path,
+                resolved=bin_path,
+            )
+
+            info0 = agy_unlock.inspect_binary(bin_path)
+            self.assertEqual(info0["state"], "unpatched")
+            self.assertEqual(info0["from"], 2)
+            self.assertEqual(info0["to"], 0)
+
+            with mock.patch.object(agy_unlock, "_ensure_macos_signature", return_value=None):
+                changed, _ = agy_unlock.patch_target(target, undo=False)
+                self.assertTrue(changed)
+                info1 = agy_unlock.inspect_binary(bin_path)
+                self.assertEqual(info1["state"], "patched")
+                self.assertEqual(info1["from"], 0)
+                self.assertEqual(info1["to"], 2)
+
+                changed_again, _ = agy_unlock.patch_target(target, undo=False)
+                self.assertFalse(changed_again)
+
+                undone, _ = agy_unlock.patch_target(target, undo=True)
+                self.assertTrue(undone)
+                self.assertEqual(bin_path.read_bytes(), original)
+
+
+class TestSmokeCli(unittest.TestCase):
+    def test_smoke_test_flag(self) -> None:
+        with tempfile.TemporaryDirectory() as td:
+            cfg = Path(td) / "settings.json"
+            report = Path(td) / "smoke.json"
+            with mock.patch.dict(os.environ, {"AGY_UNLOCK_SETTINGS": str(cfg)}):
+                rc = agy_unlock.main(["--smoke-test", "--smoke-report", str(report)])
+            self.assertEqual(rc, 0)
+            data = json.loads(report.read_text(encoding="utf-8"))
+            self.assertEqual(data["app"], agy_unlock.APP_NAME)
+            self.assertEqual(data["version"], agy_unlock.APP_VERSION)
+
+
+if __name__ == "__main__":
+    unittest.main()
