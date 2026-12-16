@@ -2290,7 +2290,7 @@ def run_gui(args) -> int:
             pass
 
     def build_ui(is_initial: bool = False) -> None:
-        nonlocal container, autosave_job
+        nonlocal container, autosave_job, available_update_tag, update_check_started
         if autosave_job is not None:
             try:
                 root.after_cancel(autosave_job)
