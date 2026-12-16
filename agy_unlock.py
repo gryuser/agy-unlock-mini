@@ -2204,6 +2204,8 @@ def run_gui(args) -> int:
 
     container: Optional[tk.Frame] = None
     autosave_job: Optional[str] = None
+    available_update_tag: Optional[str] = None
+    update_check_started = False
 
     def tr(key: str, **kwargs) -> str:
         return _tr(current_lang, key, **kwargs)
@@ -2417,11 +2419,15 @@ def run_gui(args) -> int:
             persist_ui_prefs()
             build_ui(is_initial=False)
 
-        theme_lbl = tr("theme_to_light") if current_theme == "dark" else tr("theme_to_dark")
-        make_btn(right_hdr, theme_lbl, toggle_theme).pack(side="right", padx=(6, 0))
+        theme_lbl = "☀" if current_theme == "dark" else "☾"
+        theme_btn = make_btn(right_hdr, theme_lbl, toggle_theme)
+        theme_btn.configure(padx=10, pady=5)
+        theme_btn.pack(side="right", padx=(6, 0))
 
         def do_self_update() -> None:
             nonlocal update_in_progress
+            if not available_update_tag:
+                return
             if update_in_progress:
                 append_log_entry("upd_in_progress")
                 return
@@ -2452,8 +2458,6 @@ def run_gui(args) -> int:
 
             threading.Thread(target=worker, daemon=True).start()
 
-        make_btn(right_hdr, f"↑ {tr('btn_update_app')}", do_self_update).pack(side="right", padx=(6, 0))
-
         lang_btn = tk.Menubutton(
             right_hdr,
             text="En / 中文 ▾",
@@ -2476,6 +2480,48 @@ def run_gui(args) -> int:
             lang_menu.add_command(label=f"{prefix}{LANG_LABELS[code]}", command=lambda c=code: set_lang(c))
         lang_btn.configure(menu=lang_menu)
         lang_btn.pack(side="right")
+
+        update_canvas = tk.Canvas(
+            right_hdr,
+            width=28,
+            height=28,
+            bg=BG,
+            highlightthickness=0,
+            bd=0,
+        )
+        update_canvas.pack(side="right", padx=(0, 8), pady=1)
+
+        def draw_update_icon() -> None:
+            try:
+                if not update_canvas.winfo_exists():
+                    return
+            except Exception:
+                return
+            update_canvas.delete("all")
+            avail = bool(available_update_tag)
+            color = BLUE_TEXT if avail else MUTED
+            update_canvas.configure(cursor="hand2" if avail else "")
+            update_canvas.create_oval(3, 3, 25, 25, outline=color, width=1.8)
+            update_canvas.create_line(14, 19, 14, 9, fill=color, width=1.8, capstyle="round")
+            update_canvas.create_line(10, 13, 14, 9, 18, 13, fill=color, width=1.8, capstyle="round", joinstyle="round")
+
+        draw_update_icon()
+        update_canvas.bind("<Button-1>", lambda _e: do_self_update() if available_update_tag else None)
+
+        if is_initial and not update_check_started:
+            update_check_started = True
+
+            def check_updates_bg() -> None:
+                nonlocal available_update_tag
+                tag, _, err = fetch_latest_release(timeout=8.0)
+                if not err and tag and _parse_semver(tag) > _parse_semver(APP_VERSION):
+                    available_update_tag = tag
+                    try:
+                        root.after(0, draw_update_icon)
+                    except Exception:
+                        pass
+
+            threading.Thread(target=check_updates_bg, daemon=True).start()
 
         # --- Targets Card ---
         targets_card = make_card(container, tr("targets_title"))
