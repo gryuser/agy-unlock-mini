@@ -23,12 +23,13 @@ import socket
 import subprocess
 import sys
 import tempfile
+import time
 from dataclasses import dataclass
 from pathlib import Path
 from typing import Optional
 
 APP_NAME = "Agy Unlock"
-APP_VERSION = "1.2.1"
+APP_VERSION = "1.2.2"
 FIELD_FROM = b"ineligible"
 FIELD_TO = b"inexigible"
 DEFAULT_PROXY_HOST = "127.0.0.1"
@@ -190,13 +191,19 @@ def proxy_host_port(host: str, port: int) -> tuple[str, int]:
     return tail, port
 
 
-def is_port_open(host: str, port: int, timeout: float = 0.35) -> bool:
+def measure_port_ms(host: str, port: int, timeout: float = 0.35) -> Optional[int]:
     try:
         target_host, target_port = proxy_host_port(host, port)
+        t0 = time.perf_counter()
         with socket.create_connection((target_host, target_port), timeout=timeout):
-            return True
+            elapsed_ms = max(1, round((time.perf_counter() - t0) * 1000))
+            return elapsed_ms
     except (OSError, ValueError):
-        return False
+        return None
+
+
+def is_port_open(host: str, port: int, timeout: float = 0.35) -> bool:
+    return measure_port_ms(host, port, timeout=timeout) is not None
 
 
 PROXY_ENV_KEYS = (
@@ -961,9 +968,9 @@ I18N: dict[str, dict[str, str]] = {
         "err_generic": "Ошибка: {err}",
         "err_host_empty": "Хост прокси не может быть пустым",
         "err_port_range": "Порт должен быть числом 1..65535",
-        "port_open": "Порт открыт: {url}",
+        "port_open": "Порт открыт: {url} ({ms} мс)",
         "port_closed": "Порт закрыт: {host}:{port}",
-        "log_port_open": "Проверка порта: {url} — открыт",
+        "log_port_open": "Проверка порта: {url} — открыт ({ms} мс)",
         "log_port_closed": "Проверка порта: {host}:{port} — закрыт",
         "log_saved": "Настройки сохранены: {path}",
         "log_not_saved": "Настройки не сохранены: {err}",
@@ -1019,9 +1026,9 @@ I18N: dict[str, dict[str, str]] = {
         "err_generic": "Error: {err}",
         "err_host_empty": "Proxy host cannot be empty",
         "err_port_range": "Port must be 1..65535",
-        "port_open": "Port open: {url}",
+        "port_open": "Port open: {url} ({ms} ms)",
         "port_closed": "Port closed: {host}:{port}",
-        "log_port_open": "Port check: {url} — open",
+        "log_port_open": "Port check: {url} — open ({ms} ms)",
         "log_port_closed": "Port check: {host}:{port} — closed",
         "log_saved": "Settings saved: {path}",
         "log_not_saved": "Settings not saved: {err}",
@@ -1077,9 +1084,9 @@ I18N: dict[str, dict[str, str]] = {
         "err_generic": "خطا: {err}",
         "err_host_empty": "میزبان پروکسی نمی‌تواند خالی باشد",
         "err_port_range": "پورت باید عددی بین 1 تا 65535 باشد",
-        "port_open": "پورت باز است: {url}",
+        "port_open": "پورت باز است: {url} ({ms} ms)",
         "port_closed": "پورت بسته است: {host}:{port}",
-        "log_port_open": "بررسی پورت: {url} — باز",
+        "log_port_open": "بررسی پورت: {url} — باز ({ms} ms)",
         "log_port_closed": "بررسی پورت: {host}:{port} — بسته",
         "log_saved": "تنظیمات ذخیره شد: {path}",
         "log_not_saved": "تنظیمات ذخیره نشد: {err}",
@@ -1135,9 +1142,9 @@ I18N: dict[str, dict[str, str]] = {
         "err_generic": "错误: {err}",
         "err_host_empty": "代理主机不能为空",
         "err_port_range": "端口必须是 1..65535 的数字",
-        "port_open": "端口已开启: {url}",
+        "port_open": "端口已开启: {url} ({ms} ms)",
         "port_closed": "端口未开启: {host}:{port}",
-        "log_port_open": "端口检测: {url} — 已开启",
+        "log_port_open": "端口检测: {url} — 已开启 ({ms} ms)",
         "log_port_closed": "端口检测: {host}:{port} — 未开启",
         "log_saved": "设置已保存: {path}",
         "log_not_saved": "设置未保存: {err}",
@@ -1193,9 +1200,9 @@ I18N: dict[str, dict[str, str]] = {
         "err_generic": "錯誤: {err}",
         "err_host_empty": "代理主機不能為空",
         "err_port_range": "連接埠必須為 1..65535 的數字",
-        "port_open": "連接埠已開啟: {url}",
+        "port_open": "連接埠已開啟: {url} ({ms} ms)",
         "port_closed": "連接埠已關閉: {host}:{port}",
-        "log_port_open": "連接埠檢查: {url} — 已開啟",
+        "log_port_open": "連接埠檢查: {url} — 已開啟 ({ms} ms)",
         "log_port_closed": "連接埠檢查: {host}:{port} — 已關閉",
         "log_saved": "設定已儲存: {path}",
         "log_not_saved": "設定未儲存: {err}",
@@ -1641,11 +1648,12 @@ def run_gui(args) -> int:
                 status_lbl.configure(fg=RED_TEXT)
                 return
             host, port = settings["proxy_host"], settings["proxy_port"]
-            if is_port_open(host, port):
+            ms = measure_port_ms(host, port)
+            if ms is not None:
                 url = build_proxy_url(host, port)
-                status_var.set(tr("port_open", url=url))
+                status_var.set(tr("port_open", url=url, ms=ms))
                 status_lbl.configure(fg=GREEN_TEXT)
-                write(tr("log_port_open", url=url))
+                write(tr("log_port_open", url=url, ms=ms))
             else:
                 status_var.set(tr("port_closed", host=host, port=port))
                 status_lbl.configure(fg=AMBER_TEXT)
