@@ -31,7 +31,7 @@ from pathlib import Path
 from typing import Optional
 
 APP_NAME = "Agy Unlock"
-APP_VERSION = "1.2.5"
+APP_VERSION = "1.2.6"
 FIELD_FROM = b"ineligible"
 FIELD_TO = b"inexigible"
 DEFAULT_PROXY_HOST = "127.0.0.1"
@@ -2023,6 +2023,7 @@ def _can_start_tui() -> bool:
 
 
 def run_tui(args) -> int:
+    os.environ.setdefault("ESCDELAY", "25")
     try:
         import curses
     except Exception as e:
@@ -2085,7 +2086,23 @@ def run_tui(args) -> int:
         C_ACCENT = curses.color_pair(4) if curses.has_colors() else curses.A_BOLD
         C_DIM = curses.A_DIM
 
-        targets = discover_targets(args.antigravity_dir, args.language_server, args.agy)
+        targets: list[Target] = []
+        target_infos: list[dict] = []
+        cached_proxy: tuple[Optional[str], str] = (None, "")
+
+        def refresh_cache(log_it: bool = False) -> None:
+            nonlocal targets, target_infos, cached_proxy
+            targets = discover_targets(args.antigravity_dir, args.language_server, args.agy)
+            target_infos = [inspect_binary(t.resolved) for t in targets]
+            cached_proxy = resolve_proxy_settings(state["host"], state["port"], state["mode"])
+            if log_it:
+                add_log(f"Обновлено: найдено целей — {len(targets)}")
+
+        def refresh_proxy_cache() -> None:
+            nonlocal cached_proxy
+            cached_proxy = resolve_proxy_settings(state["host"], state["port"], state["mode"])
+
+        refresh_cache(log_it=False)
         add_log(f"Найдено целей: {len(targets)}")
 
         selected = 0
@@ -2127,17 +2144,18 @@ def run_tui(args) -> int:
                     pass
 
         def do_patch(undo: bool) -> None:
-            nonlocal targets
-            targets = discover_targets(args.antigravity_dir, args.language_server, args.agy)
-            if not targets:
+            targets_now = discover_targets(args.antigravity_dir, args.language_server, args.agy)
+            if not targets_now:
                 add_log(tr("no_targets"))
+                refresh_cache(log_it=False)
                 return
-            for t in targets:
+            for t in targets_now:
                 try:
                     _, msg = patch_target(t, undo=undo)
                     add_log(f"{t.label}: {msg}")
                 except Exception as e:
                     add_log(f"{t.label}: {tr('st_error')}: {e}")
+            refresh_cache(log_it=False)
 
         def do_check_port() -> None:
             url = build_proxy_url(state["host"], state["port"])
@@ -2174,8 +2192,7 @@ def run_tui(args) -> int:
                 safe_add(y, 4, tr("no_targets"), C_WARN)
                 y += 1
             else:
-                for t in targets:
-                    info = inspect_binary(t.resolved)
+                for t, info in zip(targets, target_infos):
                     st = info["state"]
                     if st == "patched":
                         badge, b_attr = f"[{tr('st_patched')}]", C_OK | curses.A_BOLD
@@ -2196,7 +2213,7 @@ def run_tui(args) -> int:
             # Proxy box
             safe_add(y, 2, f"── {tr('proxy_title')} " + "─" * max(0, box_w - len(tr("proxy_title")) - 6), C_DIM)
             y += 1
-            proxy_url, why = resolve_proxy_settings(state["host"], state["port"], state["mode"])
+            proxy_url, why = cached_proxy
             safe_add(y, 4, f"{tr('host')} {state['host']}   {tr('port')} {state['port']}   | {mode_label(state['mode'])}")
             y += 1
             if proxy_url:
@@ -2253,8 +2270,7 @@ def run_tui(args) -> int:
             elif ch in (curses.KEY_DOWN, ord("j"), ord("J"), 9):
                 selected = (selected + 1) % len(actions)
             elif ch in (ord("r"), ord("R")):
-                targets = discover_targets(args.antigravity_dir, args.language_server, args.agy)
-                add_log(f"Обновлено: найдено целей — {len(targets)}")
+                refresh_cache(log_it=True)
             elif ch in (ord("p"), ord("P")):
                 do_patch(False)
             elif ch in (ord("u"), ord("U")):
@@ -2270,12 +2286,12 @@ def run_tui(args) -> int:
                 elif act == "check":
                     do_check_port()
                 elif act == "refresh":
-                    targets = discover_targets(args.antigravity_dir, args.language_server, args.agy)
-                    add_log(f"Обновлено: найдено целей — {len(targets)}")
+                    refresh_cache(log_it=True)
                 elif act == "mode":
                     idx = modes.index(state["mode"]) if state["mode"] in modes else 0
                     state["mode"] = modes[(idx + 1) % len(modes)]
                     save_cur()
+                    refresh_proxy_cache()
                     add_log(f"Mode: {state['mode']}")
                 elif act == "edit_proxy":
                     nh = prompt_input(tr("host").rstrip(":"), state["host"])
@@ -2285,6 +2301,7 @@ def run_tui(args) -> int:
                     if np and np.isdigit() and 1 <= int(np) <= 65535:
                         state["port"] = int(np)
                     save_cur()
+                    refresh_proxy_cache()
                     add_log(f"Saved: {state['host']}:{state['port']}")
                 elif act == "lang":
                     idx = SUPPORTED_LANGS.index(state["lang"]) if state["lang"] in SUPPORTED_LANGS else 0
