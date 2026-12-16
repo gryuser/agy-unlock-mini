@@ -147,6 +147,13 @@ python -m unittest discover -s tests -v
 
 и перезагрузи окно (`Developer: Reload Window`).
 
+## Удаление (Uninstall)
+
+Сначала при желании откати патч (`agy-unlock unpatch`), затем удали файлы:
+
+- **Linux / macOS:** `rm -rf ~/.local/bin/agy-unlock ~/.config/agy-unlock ~/Library/Application\ Support/AgyUnlock /Applications/AgyUnlock.app`
+- **Windows (PowerShell):** `Remove-Item -Recurse -Force "$env:LOCALAPPDATA\AgyUnlock"` *(и удали `AgyUnlock.exe`, если скачивал вручную)*
+
 ## Ограничения
 
 - Патчится только поле `ineligible` (главный обход проверки аккаунта).

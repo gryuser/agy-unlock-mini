@@ -147,6 +147,13 @@ The Antigravity VS Code extension (`google.google-antigravity-*` / `google.antig
 
 and reload the window (`Developer: Reload Window`).
 
+## Uninstall
+
+Optionally revert the patch first (`agy-unlock unpatch`), then remove files:
+
+- **Linux / macOS:** `rm -rf ~/.local/bin/agy-unlock ~/.config/agy-unlock ~/Library/Application\ Support/AgyUnlock /Applications/AgyUnlock.app`
+- **Windows (PowerShell):** `Remove-Item -Recurse -Force "$env:LOCALAPPDATA\AgyUnlock"` *(and delete `AgyUnlock.exe` if downloaded manually)*
+
 ## Limitations
 
 - Only the `ineligible` field is patched (main account eligibility bypass).

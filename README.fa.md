@@ -187,6 +187,13 @@ python -m unittest discover -s tests -v
 
 و پنجره را مجدد بارگذاری کنید (`Developer: Reload Window`).
 
+## حذف (Uninstall)
+
+در صورت تمایل ابتدا پچ را برگردانید (`agy-unlock unpatch`) و سپس فایل‌ها را پاک کنید:
+
+- **لینوکس / مک‌اواس:** `rm -rf ~/.local/bin/agy-unlock ~/.config/agy-unlock ~/Library/Application\ Support/AgyUnlock /Applications/AgyUnlock.app`
+- **ویندوز (PowerShell):** `Remove-Item -Recurse -Force "$env:LOCALAPPDATA\AgyUnlock"` *(و در صورت دانلود دستی، `AgyUnlock.exe` را پاک کنید)*
+
 ## محدودیت‌ها
 
 - فقط فیلد `ineligible` پچ می‌شود.

@@ -145,6 +145,13 @@ Antigravity VS Code 擴充功能（`google.google-antigravity-*` / `google.antig
 
 接著重新載入視窗（`Developer: Reload Window`）。
 
+## 解除安裝 (Uninstall)
+
+如需還原修補請先執行 `agy-unlock unpatch`，再刪除檔案：
+
+- **Linux / macOS：** `rm -rf ~/.local/bin/agy-unlock ~/.config/agy-unlock ~/Library/Application\ Support/AgyUnlock /Applications/AgyUnlock.app`
+- **Windows (PowerShell)：** `Remove-Item -Recurse -Force "$env:LOCALAPPDATA\AgyUnlock"` *（若手動下載，一併刪除 `AgyUnlock.exe`）*
+
 ## 說明與限制
 
 - 僅修補 `ineligible` 欄位。
