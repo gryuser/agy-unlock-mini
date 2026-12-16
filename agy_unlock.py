@@ -647,12 +647,43 @@ def inspect_binary(path: Path) -> dict:
     return info
 
 
+def _macos_run_admin(shell_cmd: str) -> tuple[bool, str]:
+    """Запускает shell-команду на macOS с нативным диалогом Touch ID / пароля."""
+    osascript = shutil.which("osascript")
+    if not osascript:
+        return False, "osascript not found"
+    escaped = shell_cmd.replace("\\", "\\\\").replace('"', '\\"')
+    try:
+        res = subprocess.run(
+            [osascript, "-e", f'do shell script "{escaped}" with administrator privileges'],
+            capture_output=True, text=True, timeout=120,
+        )
+        out = (res.stderr or res.stdout or "").strip()
+        return res.returncode == 0, out
+    except (OSError, subprocess.SubprocessError) as e:
+        return False, str(e)
+
+
 def _atomic_replace_bytes(path: Path, old: bytes, new: bytes, lang: str = "ru") -> int:
     """Заменяет old -> new (одинаковая длина) через временный файл рядом."""
     assert len(old) == len(new)
+    use_temp_dir = False
     tmp = path.with_name(f"{path.name}.{os.getpid()}.agy-tmp")
     try:
-        shutil.copy2(path, tmp)
+        try:
+            shutil.copy2(path, tmp)
+        except PermissionError:
+            if sys.platform != "darwin":
+                raise PermissionError(_tr(lang, "patch_busy", path=path))
+            use_temp_dir = True
+            tmp = Path(tempfile.gettempdir()) / f"{path.name}.{os.getpid()}.agy-tmp"
+            shutil.copy2(path, tmp)
+
+        try:
+            os.chmod(tmp, tmp.stat().st_mode | 0o200)
+        except OSError:
+            pass
+
         with open(tmp, "r+b") as f:
             with mmap.mmap(f.fileno(), 0, access=mmap.ACCESS_WRITE) as mm:
                 replaced = 0
@@ -672,17 +703,33 @@ def _atomic_replace_bytes(path: Path, old: bytes, new: bytes, lang: str = "ru") 
             except OSError:
                 pass
             return 0
-        try:
-            os.replace(tmp, path)
-        except PermissionError as e:
+        if not use_temp_dir:
             try:
+                os.replace(tmp, path)
+                return replaced
+            except PermissionError as e:
+                if sys.platform != "darwin":
+                    try:
+                        tmp.unlink()
+                    except OSError:
+                        pass
+                    raise PermissionError(_tr(lang, "patch_busy", path=path)) from e
+
+        # macOS fallback: заменить защищённый файл (например в /Applications/*.app) с запросом прав
+        import shlex
+        ok, err = _macos_run_admin(
+            f"chmod u+w {shlex.quote(str(path))} 2>/dev/null || true; "
+            f"cp -p {shlex.quote(str(tmp))} {shlex.quote(str(path))} && "
+            f"rm -f {shlex.quote(str(tmp))}"
+        )
+        if ok:
+            return replaced
+        try:
+            if tmp.exists():
                 tmp.unlink()
-            except OSError:
-                pass
-            raise PermissionError(
-                _tr(lang, "patch_busy", path=path)
-            ) from e
-        return replaced
+        except OSError:
+            pass
+        raise PermissionError(err or _tr(lang, "patch_busy", path=path))
     except Exception:
         try:
             if tmp.exists():
@@ -706,6 +753,10 @@ def _ensure_macos_signature(path: Path, lang: str = "ru") -> Optional[str]:
         )
         if verify.returncode == 0:
             return None
+        try:
+            os.chmod(path, path.stat().st_mode | 0o200)
+        except OSError:
+            pass
         result = subprocess.run(
             [codesign, "--force", "--sign", "-", str(path)],
             capture_output=True, text=True, timeout=60,
@@ -714,7 +765,19 @@ def _ensure_macos_signature(path: Path, lang: str = "ru") -> Optional[str]:
         return _tr(lang, "codesign_err", err=e)
     if result.returncode == 0:
         return _tr(lang, "codesign_ok")
-    lines = (result.stderr or result.stdout or "").strip().splitlines()
+    err_all = (result.stderr or result.stdout or "").strip()
+    low = err_all.lower()
+    if any(k in low for k in ("write permissions", "permission denied", "operation not permitted")):
+        import shlex
+        ok, admin_err = _macos_run_admin(
+            f"chmod u+w {shlex.quote(str(path))} 2>/dev/null || true; "
+            f"{shlex.quote(codesign)} --force --sign - {shlex.quote(str(path))}"
+        )
+        if ok:
+            return _tr(lang, "codesign_ok")
+        if admin_err:
+            err_all = admin_err
+    lines = err_all.splitlines()
     detail = f": {lines[-1]}" if lines else ""
     return _tr(lang, "codesign_fail", detail=detail)
 
@@ -1493,6 +1556,8 @@ I18N: dict[str, dict[str, str]] = {
         "mode_off": "Без прокси",
         "log_title": "ЖУРНАЛ",
         "clear": "Очистить",
+        "copy": "Копировать",
+        "copied": "Скопировано",
         "btn_launch": "Запустить Antigravity",
         "btn_patch": "Пропатчить",
         "btn_unpatch": "Откатить",
@@ -1604,6 +1669,8 @@ I18N: dict[str, dict[str, str]] = {
         "mode_off": "No proxy",
         "log_title": "LOG",
         "clear": "Clear",
+        "copy": "Copy",
+        "copied": "Copied",
         "btn_launch": "Launch Antigravity",
         "btn_patch": "Patch",
         "btn_unpatch": "Unpatch",
@@ -1715,6 +1782,8 @@ I18N: dict[str, dict[str, str]] = {
         "mode_off": "بدون پروکسی",
         "log_title": "گزارش",
         "clear": "پاک کردن",
+        "copy": "کپی",
+        "copied": "کپی شد",
         "btn_launch": "اجرای Antigravity",
         "btn_patch": "پچ کردن",
         "btn_unpatch": "بازگردانی",
@@ -1826,6 +1895,8 @@ I18N: dict[str, dict[str, str]] = {
         "mode_off": "不使用代理",
         "log_title": "日志",
         "clear": "清空",
+        "copy": "复制",
+        "copied": "已复制",
         "btn_launch": "启动 Antigravity",
         "btn_patch": "应用补丁",
         "btn_unpatch": "还原",
@@ -1937,6 +2008,8 @@ I18N: dict[str, dict[str, str]] = {
         "mode_off": "不使用代理",
         "log_title": "日誌",
         "clear": "清除",
+        "copy": "複製",
+        "copied": "已複製",
         "btn_launch": "啟動 Antigravity",
         "btn_patch": "套用修補",
         "btn_unpatch": "還原",
@@ -2499,6 +2572,68 @@ def run_gui(args) -> int:
             log.delete("1.0", "end")
             log.configure(state="disabled")
 
+        def copy_log(selected_only: bool = False) -> str:
+            text_to_copy = ""
+            try:
+                if log.tag_ranges("sel"):
+                    text_to_copy = log.get("sel.first", "sel.last")
+                elif not selected_only:
+                    text_to_copy = log.get("1.0", "end-1c")
+            except Exception:
+                pass
+            if text_to_copy:
+                try:
+                    root.clipboard_clear()
+                    root.clipboard_append(text_to_copy)
+                    root.update_idletasks()
+                except Exception:
+                    pass
+            return "break"
+
+        def select_all_log(_event=None) -> str:
+            try:
+                log.tag_add("sel", "1.0", "end-1c")
+            except Exception:
+                pass
+            return "break"
+
+        def on_log_key(event) -> Optional[str]:
+            # Поддержка Cmd+C/A на macOS и Ctrl+C/A на Win/Linux даже при русской раскладке
+            is_cmd = bool(event.state & 0x0008) if sys.platform == "darwin" else False
+            is_ctrl = bool(event.state & 0x0004)
+            if not (is_cmd or is_ctrl):
+                return None
+            ks = (event.keysym or "").lower()
+            if ks in ("c", "cyrillic_es") or event.keycode in (8, 67):
+                return copy_log(selected_only=True)
+            if ks in ("a", "cyrillic_ef") or event.keycode in (0, 65):
+                return select_all_log()
+            return None
+
+        log.bind("<<Copy>>", lambda _e: copy_log(selected_only=True))
+        log.bind("<Command-c>", lambda _e: copy_log(selected_only=True))
+        log.bind("<Command-C>", lambda _e: copy_log(selected_only=True))
+        log.bind("<Control-c>", lambda _e: copy_log(selected_only=True))
+        log.bind("<Control-C>", lambda _e: copy_log(selected_only=True))
+        log.bind("<Command-a>", select_all_log)
+        log.bind("<Control-a>", select_all_log)
+        log.bind("<KeyPress>", on_log_key)
+
+        log_ctx = tk.Menu(log, tearoff=0, bg=CARD, fg=FG, activebackground=ACCENT, activeforeground="#ffffff")
+        log_ctx.add_command(label=tr("copy"), command=lambda: copy_log(selected_only=False))
+        log_ctx.add_command(label=tr("clear"), command=clear_log)
+
+        def show_log_ctx(event) -> None:
+            try:
+                log_ctx.tk_popup(event.x_root, event.y_root)
+            finally:
+                log_ctx.grab_release()
+
+        log.bind("<Button-3>", show_log_ctx)
+        if sys.platform == "darwin":
+            log.bind("<Button-2>", show_log_ctx)
+            log.bind("<Control-Button-1>", show_log_ctx)
+
         if log_history:
             log.configure(state="normal")
             log.insert("end", "\n".join(_format_log_entry(e) for e in log_history) + "\n")
@@ -2519,6 +2654,30 @@ def run_gui(args) -> int:
         clear_btn.bind("<Leave>", lambda _e: clear_btn.configure(bg=CARD, fg=MUTED))
         clear_btn.bind("<Button-1>", lambda _e: clear_log())
         clear_btn.pack(side="right")
+
+        copy_btn = tk.Label(
+            log_hdr,
+            text=tr("copy"),
+            bg=CARD,
+            fg=MUTED,
+            padx=6,
+            pady=2,
+            cursor="hand2",
+            font=mono_small,
+        )
+
+        def on_copy_click(_e=None) -> None:
+            copy_log(selected_only=False)
+            try:
+                copy_btn.configure(text=tr("copied"), fg=GREEN_TEXT)
+                root.after(1200, lambda: copy_btn.winfo_exists() and copy_btn.configure(text=tr("copy"), fg=MUTED))
+            except Exception:
+                pass
+
+        copy_btn.bind("<Enter>", lambda _e: copy_btn.configure(bg=BTN_BG, fg=FG))
+        copy_btn.bind("<Leave>", lambda _e: copy_btn.configure(bg=CARD, fg=MUTED))
+        copy_btn.bind("<Button-1>", on_copy_click)
+        copy_btn.pack(side="right", padx=(0, 6))
 
         syncing_vars = False
 
