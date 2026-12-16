@@ -31,7 +31,7 @@ from pathlib import Path
 from typing import Optional
 
 APP_NAME = "Agy Unlock"
-APP_VERSION = "1.3.1"
+APP_VERSION = "1.3.2"
 GITHUB_REPO = "gryuser/agy-unlock-mini"
 FIELD_FROM = b"ineligible"
 FIELD_TO = b"inexigible"
@@ -1128,160 +1128,6 @@ def autopatch_enable(targets: list[Target]) -> tuple[bool, str]:
     return False, "Unsupported platform"
 
 
-# ---------------------------------------------------------------------------
-# Самообновление Agy Unlock (GitHub Releases)
-# ---------------------------------------------------------------------------
-
-def _parse_semver(ver: str) -> tuple[int, ...]:
-    cleaned = ver.strip().lstrip("vV").split("-", 1)[0]
-    parts = []
-    for p in cleaned.split("."):
-        try:
-            parts.append(int(p))
-        except ValueError:
-            parts.append(0)
-    return tuple(parts) or (0,)
-
-
-def _download_to_file(url: str, dest: Path, timeout: float = 30.0) -> None:
-    import urllib.request
-    req = urllib.request.Request(url, headers={"User-Agent": f"AgyUnlock/{APP_VERSION}"})
-    with urllib.request.urlopen(req, timeout=timeout) as resp:
-        data = resp.read()
-    dest.write_bytes(data)
-
-
-def fetch_latest_release(timeout: float = 10.0) -> tuple[Optional[str], list[dict], Optional[str]]:
-    import urllib.request
-    url = f"https://api.github.com/repos/{GITHUB_REPO}/releases/latest"
-    req = urllib.request.Request(
-        url,
-        headers={
-            "User-Agent": f"AgyUnlock/{APP_VERSION}",
-            "Accept": "application/vnd.github+json",
-        },
-    )
-    try:
-        with urllib.request.urlopen(req, timeout=timeout) as resp:
-            payload = json.loads(resp.read().decode("utf-8", errors="replace"))
-        tag = str(payload.get("tag_name") or "").strip()
-        assets = payload.get("assets") if isinstance(payload.get("assets"), list) else []
-        if not tag:
-            return None, [], "empty tag_name"
-        return tag, assets, None
-    except Exception as e:
-        return None, [], str(e)
-
-
-def self_update(on_status=None) -> tuple[bool, bool, str]:
-    """Проверяет и устанавливает новую версию Agy Unlock.
-
-    Возвращает (updated, should_exit_for_restart, message).
-    """
-    def notify(msg: str) -> None:
-        if on_status:
-            try:
-                on_status(msg)
-            except Exception:
-                pass
-
-    notify("Checking GitHub Releases...")
-    tag, assets, err = fetch_latest_release()
-    if err or not tag:
-        return False, False, f"Update check failed: {err or 'unknown error'}"
-
-    if _parse_semver(tag) <= _parse_semver(APP_VERSION):
-        return False, False, f"Already up to date (v{APP_VERSION})"
-
-    is_frozen = bool(getattr(sys, "frozen", False))
-    cur_path = Path(sys.executable if is_frozen else __file__).resolve()
-
-    def _find_asset(suffix: str) -> Optional[str]:
-        for a in assets:
-            name = str(a.get("name") or "")
-            if name.endswith(suffix):
-                return str(a.get("browser_download_url") or "")
-        return None
-
-    try:
-        if not is_frozen:
-            raw_url = f"https://raw.githubusercontent.com/{GITHUB_REPO}/{tag}/agy_unlock.py"
-            notify(f"Downloading {tag} (agy_unlock.py)...")
-            tmp = cur_path.with_name(cur_path.name + ".update.tmp")
-            _download_to_file(raw_url, tmp)
-            if sys.platform != "win32":
-                os.chmod(tmp, cur_path.stat().st_mode | 0o111)
-            os.replace(tmp, cur_path)
-            return True, True, f"Updated to {tag} ({cur_path})"
-
-        if sys.platform.startswith("linux"):
-            asset_url = _find_asset("-linux-x64")
-            tmp = cur_path.with_name(cur_path.name + ".update.tmp")
-            installed = False
-            if asset_url:
-                notify(f"Downloading {tag} (linux-x64)...")
-                _download_to_file(asset_url, tmp, timeout=60.0)
-                os.chmod(tmp, 0o755)
-                probe = subprocess.run([str(tmp), "--help"], capture_output=True, timeout=10)
-                if probe.returncode == 0:
-                    os.replace(tmp, cur_path)
-                    installed = True
-                else:
-                    tmp.unlink(missing_ok=True)
-            if not installed:
-                raw_url = f"https://raw.githubusercontent.com/{GITHUB_REPO}/{tag}/agy_unlock.py"
-                notify(f"Fallback: downloading {tag} (agy_unlock.py)...")
-                _download_to_file(raw_url, tmp)
-                os.chmod(tmp, 0o755)
-                os.replace(tmp, cur_path)
-            return True, True, f"Updated to {tag} ({cur_path})"
-
-        if sys.platform == "win32":
-            asset_url = _find_asset("-win64.exe")
-            if not asset_url:
-                return False, False, f"Windows binary not found in {tag}"
-            notify(f"Downloading {tag} (win64.exe)...")
-            new_exe = cur_path.with_name(cur_path.name + ".new")
-            _download_to_file(asset_url, new_exe, timeout=60.0)
-            bat = cur_path.with_name("agy_unlock_update.cmd")
-            bat.write_text(
-                "@echo off\r\n"
-                "ping -n 2 127.0.0.1 >nul\r\n"
-                f'move /y "{new_exe}" "{cur_path}" >nul\r\n'
-                f'start "" "{cur_path}"\r\n'
-                'del "%~f0"\r\n',
-                encoding="utf-8",
-            )
-            subprocess.Popen(
-                ["cmd", "/c", str(bat)],
-                creationflags=getattr(subprocess, "CREATE_NO_WINDOW", 0),
-            )
-            return True, True, f"Updating to {tag} — restarting..."
-
-        if sys.platform == "darwin":
-            import platform as _plat
-            arch = "arm64" if _plat.machine().lower() in ("arm64", "aarch64") else "x64"
-            asset_url = _find_asset(f"-macos-{arch}.zip")
-            if not asset_url:
-                return False, False, f"macOS {arch} archive not found in {tag}"
-            notify(f"Downloading {tag} (macos-{arch}.zip)...")
-            zip_tmp = Path(tempfile.gettempdir()) / f"AgyUnlock-{tag}.zip"
-            _download_to_file(asset_url, zip_tmp, timeout=60.0)
-            # Find .app bundle parent
-            app_bundle = next((p for p in cur_path.parents if p.suffix == ".app"), None)
-            dest_dir = app_bundle.parent if app_bundle else Path("/Applications")
-            subprocess.run(["ditto", "-xk", str(zip_tmp), str(dest_dir)], check=True, timeout=60)
-            zip_tmp.unlink(missing_ok=True)
-            app_path = dest_dir / "AgyUnlock.app"
-            subprocess.run(["xattr", "-dr", "com.apple.quarantine", str(app_path)], capture_output=True, timeout=15)
-            subprocess.Popen(["open", "-n", str(app_path)])
-            return True, True, f"Updated to {tag} — restarting..."
-
-        return False, False, f"Self-update not supported on {sys.platform}"
-    except Exception as e:
-        return False, False, f"Update failed: {e}"
-
-
 def autopatch_disable() -> tuple[bool, str]:
     removed: list[str] = []
 
@@ -1339,27 +1185,78 @@ def _parse_semver(ver: str) -> tuple[int, ...]:
     return tuple(parts) or (0,)
 
 
-def _download_to_file(url: str, dest: Path, timeout: float = 30.0) -> None:
+def _ssl_context() -> ssl.SSLContext:
+    ca_candidates = [
+        os.environ.get("SSL_CERT_FILE"),
+        "/etc/ssl/cert.pem",
+        "/etc/ssl/certs/ca-certificates.crt",
+        "/opt/homebrew/etc/openssl@3/cert.pem",
+        "/usr/local/etc/openssl/cert.pem",
+    ]
+    ctx = ssl.create_default_context()
+    for path in ca_candidates:
+        if path and os.path.isfile(path):
+            try:
+                ctx.load_verify_locations(cafile=path)
+                break
+            except Exception:
+                pass
+    return ctx
+
+
+def _active_update_proxy() -> Optional[str]:
+    try:
+        s = load_settings()
+        proxy, _ = resolve_proxy_settings(s["proxy_host"], int(s["proxy_port"]), s["proxy_mode"])
+        return proxy
+    except Exception:
+        return None
+
+
+def _http_get_bytes(url: str, headers: dict[str, str], timeout: float = 30.0) -> bytes:
     import urllib.request
-    req = urllib.request.Request(url, headers={"User-Agent": f"AgyUnlock/{APP_VERSION}"})
-    with urllib.request.urlopen(req, timeout=timeout) as resp:
-        data = resp.read()
+    proxy = _active_update_proxy()
+    handlers: list[urllib.request.BaseHandler] = [
+        urllib.request.HTTPSHandler(context=_ssl_context()),
+    ]
+    if proxy:
+        handlers.append(urllib.request.ProxyHandler({"http": proxy, "https": proxy}))
+    opener = urllib.request.build_opener(*handlers)
+    req = urllib.request.Request(url, headers=headers)
+    try:
+        with opener.open(req, timeout=timeout) as resp:
+            return resp.read()
+    except Exception as e:
+        curl_bin = shutil.which("curl")
+        if curl_bin and ("CERTIFICATE_VERIFY_FAILED" in str(e) or sys.platform == "darwin"):
+            cmd = [curl_bin, "-fsSL", "--max-time", str(int(max(5, timeout)))]
+            if proxy:
+                cmd.extend(["--proxy", proxy])
+            for k, v in headers.items():
+                cmd.extend(["-H", f"{k}: {v}"])
+            cmd.append(url)
+            res = subprocess.run(cmd, capture_output=True, timeout=timeout + 5)
+            if res.returncode == 0:
+                return res.stdout
+            err_txt = res.stderr.decode("utf-8", errors="replace").strip()
+            raise OSError(err_txt or str(e))
+        raise
+
+
+def _download_to_file(url: str, dest: Path, timeout: float = 30.0) -> None:
+    data = _http_get_bytes(url, {"User-Agent": f"AgyUnlock/{APP_VERSION}"}, timeout=timeout)
     dest.write_bytes(data)
 
 
 def fetch_latest_release(timeout: float = 10.0) -> tuple[Optional[str], list[dict], Optional[str]]:
-    import urllib.request
     url = f"https://api.github.com/repos/{GITHUB_REPO}/releases/latest"
-    req = urllib.request.Request(
-        url,
-        headers={
-            "User-Agent": f"AgyUnlock/{APP_VERSION}",
-            "Accept": "application/vnd.github+json",
-        },
-    )
+    headers = {
+        "User-Agent": f"AgyUnlock/{APP_VERSION}",
+        "Accept": "application/vnd.github+json",
+    }
     try:
-        with urllib.request.urlopen(req, timeout=timeout) as resp:
-            payload = json.loads(resp.read().decode("utf-8", errors="replace"))
+        raw = _http_get_bytes(url, headers, timeout=timeout)
+        payload = json.loads(raw.decode("utf-8", errors="replace"))
         tag = str(payload.get("tag_name") or "").strip()
         assets = payload.get("assets") if isinstance(payload.get("assets"), list) else []
         if not tag:
