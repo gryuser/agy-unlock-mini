@@ -31,7 +31,7 @@ from pathlib import Path
 from typing import Optional
 
 APP_NAME = "Agy Unlock"
-APP_VERSION = "1.2.3"
+APP_VERSION = "1.2.4"
 FIELD_FROM = b"ineligible"
 FIELD_TO = b"inexigible"
 DEFAULT_PROXY_HOST = "127.0.0.1"
@@ -1332,6 +1332,13 @@ def run_gui(args) -> int:
     mono_font = ("Consolas", 9) if sys.platform == "win32" else ("Menlo", 11) if sys.platform == "darwin" else ("DejaVu Sans Mono", 9)
     mono_small = (mono_font[0], max(8, mono_font[1] - 1))
 
+    if sys.platform == "win32":
+        try:
+            import ctypes
+            ctypes.windll.shell32.SetCurrentProcessExplicitAppUserModelID("dev.agyunlock.app")
+        except Exception:
+            pass
+
     root = tk.Tk()
     root.title(f"{APP_NAME} v{APP_VERSION}")
     root.geometry("880x660")
@@ -1349,7 +1356,30 @@ def run_gui(args) -> int:
         icon_ico = _resource_path("assets/app.ico")
         if icon_ico:
             try:
+                root.iconbitmap(str(icon_ico))
                 root.iconbitmap(default=str(icon_ico))
+            except Exception:
+                pass
+            try:
+                import ctypes
+                root.update_idletasks()
+                hwnd = ctypes.windll.user32.GetParent(root.winfo_id()) or root.winfo_id()
+                IMAGE_ICON = 1
+                LR_LOADFROMFILE = 0x00000010
+                WM_SETICON = 0x0080
+                ICON_SMALL = 0
+                ICON_BIG = 1
+                hicon_small = ctypes.windll.user32.LoadImageW(
+                    None, str(icon_ico), IMAGE_ICON, 16, 16, LR_LOADFROMFILE
+                )
+                hicon_big = ctypes.windll.user32.LoadImageW(
+                    None, str(icon_ico), IMAGE_ICON, 32, 32, LR_LOADFROMFILE
+                )
+                if hicon_small:
+                    ctypes.windll.user32.SendMessageW(hwnd, WM_SETICON, ICON_SMALL, hicon_small)
+                if hicon_big:
+                    ctypes.windll.user32.SendMessageW(hwnd, WM_SETICON, ICON_BIG, hicon_big)
+                root._win_icons = (hicon_small, hicon_big)
             except Exception:
                 pass
 

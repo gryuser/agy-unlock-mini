@@ -1,3 +1,11 @@
+<p align="center">
+  <b>Русский</b> |
+  <a href="README.en.md">English</a> |
+  <a href="README.fa.md">فارسی</a> |
+  <a href="README.zh-Hans.md">简体中文</a> |
+  <a href="README.zh-Hant.md">繁體中文</a>
+</p>
+
 # Agy Unlock
 
 Минимальное локальное приложение для Antigravity и Agy CLI. Строгий Python без сторонних зависимостей, собирается в **один исполняемый файл**.
@@ -15,12 +23,38 @@
 
 Скачай **один файл** из [Releases](https://github.com/gryuser/agy-unlock-mini/releases) и запусти — без установки и папок со скриптами:
 
-- **Windows (x64):** `AgyUnlock-v*-win64.exe` — скачать и запустить двойным кликом (настройки `agy_unlock_settings.json` сохраняются рядом с `.exe` или в `%LOCALAPPDATA%\AgyUnlock`).
+- **Windows (x64):** `AgyUnlock-v*-win64.exe` — скачать и запустить двойным кликом (настройки `agy_unlock_settings.json` сохраняются в `%LOCALAPPDATA%\AgyUnlock`).
 - **macOS (Apple Silicon / Intel):** `AgyUnlock-v*-macos-arm64.dmg` или `AgyUnlock-v*-macos-x64.dmg` — открыть и перенести `AgyUnlock.app` в `Applications`.
   > При первом запуске неподписанного open-source приложения macOS может показать предупреждение Gatekeeper: `System Settings → Privacy & Security → Open Anyway` или `xattr -dr com.apple.quarantine /Applications/AgyUnlock.app`.
 - **Linux (x64):** `AgyUnlock-v*-linux-x64` — `chmod +x AgyUnlock-v*-linux-x64 && ./AgyUnlock-v*-linux-x64`.
 
-Все релизы собираются автоматически через GitHub Actions с публикацией SHA-256 контрольных сумм.
+Все релизы собираются автоматически через GitHub Actions с публикацией SHA-256 контрольных сумм и ссылок VirusTotal.
+
+---
+
+## Установка через терминал / SSH
+
+Для сервера по SSH или быстрого запуска из терминала. Команда сама скачает последнюю версию:
+
+**Linux / macOS (bash / sh):**
+
+```bash
+curl -fsSL https://raw.githubusercontent.com/gryuser/agy-unlock-mini/main/install.sh | sh
+```
+
+Установить и сразу пропатчить одной командой:
+
+```bash
+curl -fsSL https://raw.githubusercontent.com/gryuser/agy-unlock-mini/main/install.sh | sh -s -- patch
+```
+
+**Windows (PowerShell):**
+
+```powershell
+irm https://raw.githubusercontent.com/gryuser/agy-unlock-mini/main/install.ps1 | iex
+```
+
+После установки на Linux / macOS утилита доступна в `~/.local/bin/agy-unlock` (`status`, `patch`, `unpatch`, `run cli -- ...`).
 
 ---
 
@@ -37,7 +71,7 @@
 python agy_unlock.py
 ```
 
-При запуске без аргументов открывается строгое окно приложения (если доступен `tkinter` и графическая сессия; на headless-сервере выводится `status`).
+При запуске без аргументов открывается строгое окно приложения (если доступен `tkinter` и графическая сессия; на headless-сервере выводится `status`). Поддерживаются 5 языков (`ru`, `en`, `fa`, `zh-Hans`, `zh-Hant`) и тёмная / светлая темы.
 
 ### CLI-команды
 
@@ -83,7 +117,9 @@ python -m unittest discover -s tests -v
 {
   "proxy_host": "127.0.0.1",
   "proxy_port": 8000,
-  "proxy_mode": "auto"
+  "proxy_mode": "auto",
+  "lang": "ru",
+  "theme": "dark"
 }
 ```
 
