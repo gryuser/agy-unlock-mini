@@ -2419,10 +2419,38 @@ def run_gui(args) -> int:
             persist_ui_prefs()
             build_ui(is_initial=False)
 
-        theme_lbl = "☀" if current_theme == "dark" else "☾"
-        theme_btn = make_btn(right_hdr, theme_lbl, toggle_theme)
-        theme_btn.configure(padx=10, pady=5)
-        theme_btn.pack(side="right", padx=(6, 0))
+        theme_box = tk.Frame(
+            right_hdr,
+            bg=BTN_BG,
+            highlightthickness=1,
+            highlightbackground=BORDER,
+            cursor="hand2",
+        )
+        theme_box.pack(side="right", padx=(6, 0))
+        theme_canvas = tk.Canvas(
+            theme_box,
+            width=28,
+            height=26,
+            bg=BTN_BG,
+            highlightthickness=0,
+            bd=0,
+            cursor="hand2",
+        )
+        theme_canvas.pack()
+        if current_theme == "dark":
+            import math
+            cx, cy = 14, 13
+            theme_canvas.create_oval(cx - 4, cy - 4, cx + 4, cy + 4, outline=FG, width=1.4)
+            for deg in range(0, 360, 45):
+                rad = math.radians(deg)
+                x1, y1 = cx + 6.2 * math.cos(rad), cy + 6.2 * math.sin(rad)
+                x2, y2 = cx + 8.3 * math.cos(rad), cy + 8.3 * math.sin(rad)
+                theme_canvas.create_line(x1, y1, x2, y2, fill=FG, width=1.4, capstyle="round")
+        else:
+            theme_canvas.create_arc(7, 6, 21, 20, start=40, extent=250, style="arc", outline=FG, width=1.5)
+        theme_canvas.bind("<Enter>", lambda _e: theme_canvas.configure(bg=BTN_HOVER))
+        theme_canvas.bind("<Leave>", lambda _e: theme_canvas.configure(bg=BTN_BG))
+        theme_canvas.bind("<Button-1>", lambda _e: toggle_theme())
 
         def do_self_update() -> None:
             nonlocal update_in_progress
@@ -2458,33 +2486,27 @@ def run_gui(args) -> int:
 
             threading.Thread(target=worker, daemon=True).start()
 
-        lang_btn = tk.Menubutton(
-            right_hdr,
-            text="En / 中文 ▾",
-            bg=BTN_BG,
-            fg=FG,
-            activebackground=BTN_HOVER,
-            activeforeground=FG,
-            relief="flat",
-            bd=0,
-            highlightthickness=1,
-            highlightbackground=BORDER,
-            padx=10,
-            pady=6,
-            cursor="hand2",
-            font=ui_font,
-        )
-        lang_menu = tk.Menu(lang_btn, tearoff=0, bg=CARD, fg=FG, activebackground=ACCENT, activeforeground="#ffffff")
+        lang_menu = tk.Menu(right_hdr, tearoff=0, bg=CARD, fg=FG, activebackground=ACCENT, activeforeground="#ffffff")
         for code in SUPPORTED_LANGS:
             prefix = "✓ " if code == current_lang else "   "
             lang_menu.add_command(label=f"{prefix}{LANG_LABELS[code]}", command=lambda c=code: set_lang(c))
-        lang_btn.configure(menu=lang_menu)
+
+        def open_lang_menu() -> None:
+            try:
+                x = lang_btn.winfo_rootx()
+                y = lang_btn.winfo_rooty() + lang_btn.winfo_height() + 2
+                lang_menu.tk_popup(x, y)
+            finally:
+                lang_menu.grab_release()
+
+        lang_btn = make_btn(right_hdr, "En / 中文 ▾", open_lang_menu)
+        lang_btn.configure(padx=12, pady=5)
         lang_btn.pack(side="right")
 
         update_canvas = tk.Canvas(
             right_hdr,
-            width=28,
-            height=28,
+            width=24,
+            height=26,
             bg=BG,
             highlightthickness=0,
             bd=0,
@@ -2499,11 +2521,12 @@ def run_gui(args) -> int:
                 return
             update_canvas.delete("all")
             avail = bool(available_update_tag)
-            color = BLUE_TEXT if avail else MUTED
+            idle_col = "#5c6577" if current_theme == "dark" else "#94a3b8"
+            color = BLUE_TEXT if avail else idle_col
             update_canvas.configure(cursor="hand2" if avail else "")
-            update_canvas.create_oval(3, 3, 25, 25, outline=color, width=1.8)
-            update_canvas.create_line(14, 19, 14, 9, fill=color, width=1.8, capstyle="round")
-            update_canvas.create_line(10, 13, 14, 9, 18, 13, fill=color, width=1.8, capstyle="round", joinstyle="round")
+            update_canvas.create_oval(3, 4, 21, 22, outline=color, width=1.4)
+            update_canvas.create_line(12, 17, 12, 9, fill=color, width=1.4, capstyle="round")
+            update_canvas.create_line(8.5, 12.5, 12, 9, 15.5, 12.5, fill=color, width=1.4, capstyle="round", joinstyle="round")
 
         draw_update_icon()
         update_canvas.bind("<Button-1>", lambda _e: do_self_update() if available_update_tag else None)
