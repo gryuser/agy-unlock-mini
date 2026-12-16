@@ -70,6 +70,20 @@ curl -fsSL https://raw.githubusercontent.com/gryuser/agy-unlock-mini/main/instal
 
 <div dir="rtl">
 
+**پچ خودکار پس از آپدیت‌های `agy` (جلوگیری از پاک شدن پچ):**
+
+</div>
+
+```bash
+agy-unlock autopatch on      # فعال‌سازی (Linux: systemd.path یا cron؛ macOS: launchd؛ Windows: Task Scheduler)
+agy-unlock autopatch status  # بررسی وضعیت
+agy-unlock autopatch off     # غیرفعال‌سازی
+```
+
+<div dir="rtl">
+
+*(از داخل منوی TUI نیز قابل تغییر است: `Auto-patch: ON/OFF`)*
+
 **ویندوز (PowerShell):**
 
 </div>
@@ -199,7 +213,7 @@ python -m unittest discover -s tests -v
 
 ## حذف (Uninstall)
 
-در صورت تمایل ابتدا پچ را برگردانید (`agy-unlock unpatch`) و سپس فایل‌ها را پاک کنید:
+در صورت تمایل ابتدا پچ خودکار را غیرفعال کرده و پچ را برگردانید (`agy-unlock autopatch off && agy-unlock unpatch`) و سپس فایل‌ها را پاک کنید:
 
 - **لینوکس / مک‌اواس:** `rm -rf ~/.local/bin/agy-unlock ~/.config/agy-unlock ~/Library/Application\ Support/AgyUnlock /Applications/AgyUnlock.app`
 - **ویندوز (PowerShell):** `Remove-Item -Recurse -Force "$env:LOCALAPPDATA\AgyUnlock"` *(و در صورت دانلود دستی، `AgyUnlock.exe` را پاک کنید)*

@@ -55,6 +55,15 @@ Install and patch immediately in one command (without TUI):
 curl -fsSL https://raw.githubusercontent.com/gryuser/agy-unlock-mini/main/install.sh | sh -s -- patch
 ```
 
+**Auto-patch after `agy` auto-updates (keeps the patch active):**
+
+```bash
+agy-unlock autopatch on      # enable (Linux: systemd.path or cron; macOS: launchd; Windows: Task Scheduler)
+agy-unlock autopatch status  # check status
+agy-unlock autopatch off     # disable
+```
+*(also toggleable inside the TUI menu: `Auto-patch: ON/OFF`)*
+
 **Windows (PowerShell):**
 
 ```powershell
@@ -154,7 +163,7 @@ and reload the window (`Developer: Reload Window`).
 
 ## Uninstall
 
-Optionally revert the patch first (`agy-unlock unpatch`), then remove files:
+Optionally disable auto-patch and revert the patch first (`agy-unlock autopatch off && agy-unlock unpatch`), then remove files:
 
 - **Linux / macOS:** `rm -rf ~/.local/bin/agy-unlock ~/.config/agy-unlock ~/Library/Application\ Support/AgyUnlock /Applications/AgyUnlock.app`
 - **Windows (PowerShell):** `Remove-Item -Recurse -Force "$env:LOCALAPPDATA\AgyUnlock"` *(and delete `AgyUnlock.exe` if downloaded manually)*

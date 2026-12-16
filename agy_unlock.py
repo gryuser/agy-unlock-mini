@@ -31,7 +31,7 @@ from pathlib import Path
 from typing import Optional
 
 APP_NAME = "Agy Unlock"
-APP_VERSION = "1.2.6"
+APP_VERSION = "1.3.0"
 FIELD_FROM = b"ineligible"
 FIELD_TO = b"inexigible"
 DEFAULT_PROXY_HOST = "127.0.0.1"
@@ -909,6 +909,264 @@ def print_status(targets: list[Target], as_json: bool = False, show_desktop: boo
         for ext in find_vscode_extensions():
             print(f"  [vs code extension] {ext.name} (использует agy.exe из ~/.gemini/bin)")
     return 0
+
+
+# ---------------------------------------------------------------------------
+# Автопатч после автообновлений (systemd.path / cron / launchd / schtasks)
+# ---------------------------------------------------------------------------
+
+AUTOPATCH_UNIT = "agy-unlock-autopatch"
+AUTOPATCH_CRON_TAG = "# agy-unlock-autopatch"
+AUTOPATCH_LAUNCHD_LABEL = "dev.agyunlock.autopatch"
+AUTOPATCH_WIN_TASK = "AgyUnlockAutoPatch"
+
+
+def _self_command() -> list[str]:
+    if getattr(sys, "frozen", False):
+        return [str(Path(sys.executable).resolve())]
+    return [str(Path(sys.executable).resolve()), str(Path(__file__).resolve())]
+
+
+def _shell_join(parts: list[str]) -> str:
+    import shlex
+    return " ".join(shlex.quote(p) for p in parts)
+
+
+def _systemd_user_dir() -> Path:
+    xdg = os.environ.get("XDG_CONFIG_HOME")
+    base = Path(xdg) if xdg else (Path.home() / ".config")
+    return base / "systemd" / "user"
+
+
+def _systemctl_user_env() -> dict[str, str]:
+    env = dict(os.environ)
+    if hasattr(os, "getuid"):
+        uid = os.getuid()
+        runtime = Path(f"/run/user/{uid}")
+        if runtime.is_dir():
+            env.setdefault("XDG_RUNTIME_DIR", str(runtime))
+            bus = runtime / "bus"
+            if bus.exists():
+                env.setdefault("DBUS_SESSION_BUS_ADDRESS", f"unix:path={bus}")
+    return env
+
+
+def _run_systemctl_user(*cmd: str) -> tuple[bool, str]:
+    if not shutil.which("systemctl"):
+        return False, "systemctl not found"
+    try:
+        res = subprocess.run(
+            ["systemctl", "--user", *cmd],
+            capture_output=True,
+            text=True,
+            timeout=10,
+            env=_systemctl_user_env(),
+        )
+        out = (res.stdout or res.stderr or "").strip()
+        return res.returncode == 0, out
+    except Exception as e:
+        return False, str(e)
+
+
+def _crontab_read() -> Optional[str]:
+    if not shutil.which("crontab"):
+        return None
+    try:
+        res = subprocess.run(["crontab", "-l"], capture_output=True, text=True, timeout=10)
+        if res.returncode == 0:
+            return res.stdout
+        if "no crontab" in (res.stderr or "").lower():
+            return ""
+        return None
+    except Exception:
+        return None
+
+
+def _crontab_write(content: str) -> bool:
+    if not shutil.which("crontab"):
+        return False
+    try:
+        res = subprocess.run(["crontab", "-"], input=content, text=True, capture_output=True, timeout=10)
+        return res.returncode == 0
+    except Exception:
+        return False
+
+
+def autopatch_status() -> tuple[bool, str]:
+    """Возвращает (enabled, backend_description)."""
+    if sys.platform.startswith("linux"):
+        unit_dir = _systemd_user_dir()
+        path_unit = unit_dir / f"{AUTOPATCH_UNIT}.path"
+        if path_unit.is_file():
+            ok, out = _run_systemctl_user("is-enabled", f"{AUTOPATCH_UNIT}.path")
+            if ok and "enabled" in out:
+                return True, "systemd.path"
+        cron = _crontab_read()
+        if cron and AUTOPATCH_CRON_TAG in cron:
+            return True, "cron (10m)"
+        return False, "off"
+
+    if sys.platform == "darwin":
+        plist = Path.home() / "Library" / "LaunchAgents" / f"{AUTOPATCH_LAUNCHD_LABEL}.plist"
+        if plist.is_file():
+            return True, "launchd"
+        return False, "off"
+
+    if sys.platform == "win32":
+        try:
+            res = subprocess.run(
+                ["schtasks", "/Query", "/TN", AUTOPATCH_WIN_TASK],
+                capture_output=True,
+                text=True,
+                timeout=10,
+            )
+            if res.returncode == 0:
+                return True, "Task Scheduler (15m)"
+        except Exception:
+            pass
+        return False, "off"
+
+    return False, "unsupported"
+
+
+def autopatch_enable(targets: list[Target]) -> tuple[bool, str]:
+    cmd = _self_command() + ["patch"]
+
+    if sys.platform.startswith("linux"):
+        watch_paths = sorted({str(t.resolved) for t in targets})
+        if watch_paths:
+            unit_dir = _systemd_user_dir()
+            unit_dir.mkdir(parents=True, exist_ok=True)
+            path_unit = unit_dir / f"{AUTOPATCH_UNIT}.path"
+            svc_unit = unit_dir / f"{AUTOPATCH_UNIT}.service"
+
+            path_lines = [
+                "[Unit]",
+                "Description=Agy Unlock auto-patch watcher",
+                "",
+                "[Path]",
+                *[f"PathChanged={p}" for p in watch_paths],
+                f"Unit={AUTOPATCH_UNIT}.service",
+                "",
+                "[Install]",
+                "WantedBy=default.target",
+                "",
+            ]
+            svc_lines = [
+                "[Unit]",
+                "Description=Agy Unlock auto-patch runner",
+                "",
+                "[Service]",
+                "Type=oneshot",
+                f"ExecStart={_shell_join(cmd)}",
+                "",
+            ]
+            path_unit.write_text("\n".join(path_lines), encoding="utf-8")
+            svc_unit.write_text("\n".join(svc_lines), encoding="utf-8")
+
+            ok_reload, _ = _run_systemctl_user("daemon-reload")
+            ok_enable, _ = _run_systemctl_user("enable", "--now", f"{AUTOPATCH_UNIT}.path")
+            if ok_reload and ok_enable:
+                # Убираем возможный старый cron-дубликат
+                cron = _crontab_read()
+                if cron and AUTOPATCH_CRON_TAG in cron:
+                    lines = [ln for ln in cron.splitlines() if AUTOPATCH_CRON_TAG not in ln]
+                    _crontab_write(("\n".join(lines) + "\n") if lines else "")
+                return True, f"systemd.path ({len(watch_paths)} target(s))"
+            # Если systemd --user недоступен (например sudo -iu без D-Bus), чистим файлы и падаем в cron
+            path_unit.unlink(missing_ok=True)
+            svc_unit.unlink(missing_ok=True)
+
+        cron = _crontab_read()
+        if cron is None:
+            return False, "Neither systemd --user nor crontab is available"
+        lines = [ln for ln in cron.splitlines() if AUTOPATCH_CRON_TAG not in ln]
+        lines.append(f"*/10 * * * * {_shell_join(cmd)} >/dev/null 2>&1 {AUTOPATCH_CRON_TAG}")
+        if _crontab_write("\n".join(lines) + "\n"):
+            return True, "cron (every 10 min)"
+        return False, "Failed to update crontab"
+
+    if sys.platform == "darwin":
+        import plistlib
+        watch_paths = sorted({str(t.resolved) for t in targets})
+        if not watch_paths:
+            return False, "No targets found to watch"
+        agents_dir = Path.home() / "Library" / "LaunchAgents"
+        agents_dir.mkdir(parents=True, exist_ok=True)
+        plist_path = agents_dir / f"{AUTOPATCH_LAUNCHD_LABEL}.plist"
+        data = {
+            "Label": AUTOPATCH_LAUNCHD_LABEL,
+            "ProgramArguments": cmd,
+            "WatchPaths": watch_paths,
+            "RunAtLoad": True,
+        }
+        plist_path.write_bytes(plistlib.dumps(data))
+        subprocess.run(["launchctl", "unload", str(plist_path)], capture_output=True, timeout=10)
+        res = subprocess.run(["launchctl", "load", str(plist_path)], capture_output=True, text=True, timeout=10)
+        if res.returncode == 0:
+            return True, f"launchd ({len(watch_paths)} target(s))"
+        return False, (res.stderr or res.stdout or "launchctl load failed").strip()
+
+    if sys.platform == "win32":
+        tr_cmd = subprocess.list2cmdline(cmd)
+        res = subprocess.run(
+            [
+                "schtasks", "/Create", "/F",
+                "/SC", "MINUTE", "/MO", "15",
+                "/TN", AUTOPATCH_WIN_TASK,
+                "/TR", tr_cmd,
+            ],
+            capture_output=True,
+            text=True,
+            timeout=15,
+        )
+        if res.returncode == 0:
+            return True, "Task Scheduler (every 15 min)"
+        return False, (res.stderr or res.stdout or "schtasks failed").strip()
+
+    return False, "Unsupported platform"
+
+
+def autopatch_disable() -> tuple[bool, str]:
+    removed: list[str] = []
+
+    if sys.platform.startswith("linux"):
+        _run_systemctl_user("disable", "--now", f"{AUTOPATCH_UNIT}.path")
+        unit_dir = _systemd_user_dir()
+        for name in (f"{AUTOPATCH_UNIT}.path", f"{AUTOPATCH_UNIT}.service"):
+            p = unit_dir / name
+            if p.exists():
+                p.unlink(missing_ok=True)
+                removed.append(name)
+        _run_systemctl_user("daemon-reload")
+
+        cron = _crontab_read()
+        if cron and AUTOPATCH_CRON_TAG in cron:
+            lines = [ln for ln in cron.splitlines() if AUTOPATCH_CRON_TAG not in ln]
+            if _crontab_write(("\n".join(lines) + "\n") if lines else ""):
+                removed.append("cron")
+        return True, ("removed: " + ", ".join(removed)) if removed else "already disabled"
+
+    if sys.platform == "darwin":
+        plist_path = Path.home() / "Library" / "LaunchAgents" / f"{AUTOPATCH_LAUNCHD_LABEL}.plist"
+        if plist_path.exists():
+            subprocess.run(["launchctl", "unload", str(plist_path)], capture_output=True, timeout=10)
+            plist_path.unlink(missing_ok=True)
+            return True, "removed: launchd"
+        return True, "already disabled"
+
+    if sys.platform == "win32":
+        res = subprocess.run(
+            ["schtasks", "/Delete", "/F", "/TN", AUTOPATCH_WIN_TASK],
+            capture_output=True,
+            text=True,
+            timeout=15,
+        )
+        if res.returncode == 0:
+            return True, "removed: Task Scheduler"
+        return True, "already disabled"
+
+    return False, "Unsupported platform"
 
 
 # ---------------------------------------------------------------------------
@@ -2089,12 +2347,14 @@ def run_tui(args) -> int:
         targets: list[Target] = []
         target_infos: list[dict] = []
         cached_proxy: tuple[Optional[str], str] = (None, "")
+        cached_autopatch: tuple[bool, str] = (False, "off")
 
         def refresh_cache(log_it: bool = False) -> None:
-            nonlocal targets, target_infos, cached_proxy
+            nonlocal targets, target_infos, cached_proxy, cached_autopatch
             targets = discover_targets(args.antigravity_dir, args.language_server, args.agy)
             target_infos = [inspect_binary(t.resolved) for t in targets]
             cached_proxy = resolve_proxy_settings(state["host"], state["port"], state["mode"])
+            cached_autopatch = autopatch_status()
             if log_it:
                 add_log(f"Обновлено: найдено целей — {len(targets)}")
 
@@ -2223,9 +2483,12 @@ def run_tui(args) -> int:
             y += 2
 
             # Actions menu
+            ap_on, ap_desc = cached_autopatch
+            ap_label = f"Auto-patch: ON ({ap_desc})" if ap_on else "Auto-patch: OFF"
             actions = [
                 ("patch", tr("btn_patch")),
                 ("unpatch", tr("btn_unpatch")),
+                ("autopatch", ap_label),
                 ("check", tr("btn_check")),
                 ("refresh", tr("btn_refresh")),
                 ("mode", f"Mode: {mode_label(state['mode'])}"),
@@ -2283,6 +2546,16 @@ def run_tui(args) -> int:
                     do_patch(False)
                 elif act == "unpatch":
                     do_patch(True)
+                elif act == "autopatch":
+                    ap_on, _ = cached_autopatch
+                    if ap_on:
+                        _, msg = autopatch_disable()
+                        add_log(f"Auto-patch OFF ({msg})")
+                    else:
+                        do_patch(False)
+                        ok, msg = autopatch_enable(targets)
+                        add_log(f"Auto-patch {'ON' if ok else 'ERR'} ({msg})")
+                    cached_autopatch = autopatch_status()
                 elif act == "check":
                     do_check_port()
                 elif act == "refresh":
@@ -2365,8 +2638,8 @@ def build_parser() -> argparse.ArgumentParser:
     p.add_argument("--json", action="store_true", help="вывод status в JSON")
     p.add_argument("--smoke-test", action="store_true", help="проверка запуска (для CI)")
     p.add_argument("--smoke-report", help="путь для JSON-отчёта --smoke-test")
-    p.add_argument("command", choices=["status", "patch", "unpatch", "run", "gui", "tui", "help"], nargs="?", default=None)
-    p.add_argument("rest", nargs=argparse.REMAINDER, help="для run: [desktop|cli] [-- аргументы agy]")
+    p.add_argument("command", choices=["status", "patch", "unpatch", "autopatch", "run", "gui", "tui", "help"], nargs="?", default=None)
+    p.add_argument("rest", nargs=argparse.REMAINDER, help="для run: [desktop|cli] [-- аргументы agy]; для autopatch: [on|off|status]")
     return p
 
 
@@ -2429,6 +2702,29 @@ def main(argv: Optional[list[str]] = None) -> int:
                 print(f"  {t.label}: ОШИБКА: {e}", file=sys.stderr)
                 return 2
         return 0 if ok_any or targets else 1
+
+    if args.command == "autopatch":
+        sub = (args.rest[0].lower() if args.rest else "status")
+        if sub == "on":
+            if not targets:
+                print("Ничего не найдено. Укажи --antigravity-dir / --language-server / --agy.", file=sys.stderr)
+                return 1
+            for t in targets:
+                try:
+                    _, msg = patch_target(t, undo=False)
+                    print(f"  {t.label}: {msg}")
+                except Exception as e:
+                    print(f"  {t.label}: ОШИБКА: {e}", file=sys.stderr)
+            ok, desc = autopatch_enable(targets)
+            print(f"Auto-patch: {'ON' if ok else 'ERROR'} ({desc})")
+            return 0 if ok else 1
+        if sub == "off":
+            ok, desc = autopatch_disable()
+            print(f"Auto-patch: OFF ({desc})")
+            return 0 if ok else 1
+        enabled, desc = autopatch_status()
+        print(f"Auto-patch: {'ON' if enabled else 'OFF'} ({desc})")
+        return 0
 
     if args.command == "run":
         kind, extra = parse_run(args.rest)

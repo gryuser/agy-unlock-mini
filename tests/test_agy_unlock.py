@@ -118,6 +118,37 @@ class TestSmokeCli(unittest.TestCase):
         with mock.patch.object(agy_unlock.sys.stdin, "isatty", return_value=False):
             self.assertFalse(agy_unlock._can_start_tui())
 
+    def test_autopatch_parser_and_linux_systemd_unit(self) -> None:
+        args = agy_unlock.build_parser().parse_args(["autopatch", "on"])
+        self.assertEqual(args.command, "autopatch")
+        self.assertEqual(args.rest, ["on"])
+
+        with tempfile.TemporaryDirectory() as td:
+            fake_bin = Path(td) / "agy"
+            fake_bin.write_bytes(b"ineligible")
+            target = agy_unlock.Target("agy", "agy", fake_bin, fake_bin)
+            with mock.patch.object(agy_unlock.sys, "platform", "linux"), \
+                 mock.patch.dict(os.environ, {"XDG_CONFIG_HOME": td}), \
+                 mock.patch.object(agy_unlock, "_run_systemctl_user", return_value=(True, "enabled")), \
+                 mock.patch.object(agy_unlock, "_crontab_read", return_value=""):
+                ok, desc = agy_unlock.autopatch_enable([target])
+                self.assertTrue(ok)
+                self.assertIn("systemd.path", desc)
+                path_unit = Path(td) / "systemd" / "user" / f"{agy_unlock.AUTOPATCH_UNIT}.path"
+                svc_unit = Path(td) / "systemd" / "user" / f"{agy_unlock.AUTOPATCH_UNIT}.service"
+                self.assertTrue(path_unit.is_file())
+                self.assertTrue(svc_unit.is_file())
+                self.assertIn(f"PathChanged={fake_bin}", path_unit.read_text(encoding="utf-8"))
+
+                enabled, st_desc = agy_unlock.autopatch_status()
+                self.assertTrue(enabled)
+                self.assertEqual(st_desc, "systemd.path")
+
+                ok_off, _ = agy_unlock.autopatch_disable()
+                self.assertTrue(ok_off)
+                self.assertFalse(path_unit.exists())
+                self.assertFalse(svc_unit.exists())
+
 
 if __name__ == "__main__":
     unittest.main()

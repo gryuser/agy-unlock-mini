@@ -55,6 +55,15 @@ agy-unlock
 curl -fsSL https://raw.githubusercontent.com/gryuser/agy-unlock-mini/main/install.sh | sh -s -- patch
 ```
 
+**`agy` 自动更新后自动重打补丁（防止补丁失效）：**
+
+```bash
+agy-unlock autopatch on      # 开启（Linux: systemd.path 或 cron；macOS: launchd；Windows: Task Scheduler）
+agy-unlock autopatch status  # 查看状态
+agy-unlock autopatch off     # 关闭
+```
+*（也可在 TUI 菜单中直接切换：`Auto-patch: ON/OFF`）*
+
 **Windows (PowerShell)：**
 
 ```powershell
@@ -152,7 +161,7 @@ Antigravity VS Code 扩展（`google.google-antigravity-*` / `google.antigravity
 
 ## 卸载 (Uninstall)
 
-如需还原补丁请先执行 `agy-unlock unpatch`，再删除文件：
+如需关闭自动补丁并还原请先执行 `agy-unlock autopatch off && agy-unlock unpatch`，再删除文件：
 
 - **Linux / macOS：** `rm -rf ~/.local/bin/agy-unlock ~/.config/agy-unlock ~/Library/Application\ Support/AgyUnlock /Applications/AgyUnlock.app`
 - **Windows (PowerShell)：** `Remove-Item -Recurse -Force "$env:LOCALAPPDATA\AgyUnlock"` *（如手动下载，一并删除 `AgyUnlock.exe`）*

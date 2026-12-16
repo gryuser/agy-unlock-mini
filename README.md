@@ -55,6 +55,15 @@ agy-unlock
 curl -fsSL https://raw.githubusercontent.com/gryuser/agy-unlock-mini/main/install.sh | sh -s -- patch
 ```
 
+**Автопатч после автообновлений `agy` (чтобы патч не слетал):**
+
+```bash
+agy-unlock autopatch on      # включить (Linux: systemd.path или cron; macOS: launchd; Windows: Task Scheduler)
+agy-unlock autopatch status  # проверить статус
+agy-unlock autopatch off     # выключить
+```
+*(также переключается прямо в TUI-меню: `Auto-patch: ON/OFF`)*
+
 **Windows (PowerShell):**
 
 ```powershell
@@ -154,7 +163,7 @@ python -m unittest discover -s tests -v
 
 ## Удаление (Uninstall)
 
-Сначала при желании откати патч (`agy-unlock unpatch`), затем удали файлы:
+Сначала при желании выключи автопатч и откати патч (`agy-unlock autopatch off && agy-unlock unpatch`), затем удали файлы:
 
 - **Linux / macOS:** `rm -rf ~/.local/bin/agy-unlock ~/.config/agy-unlock ~/Library/Application\ Support/AgyUnlock /Applications/AgyUnlock.app`
 - **Windows (PowerShell):** `Remove-Item -Recurse -Force "$env:LOCALAPPDATA\AgyUnlock"` *(и удали `AgyUnlock.exe`, если скачивал вручную)*
