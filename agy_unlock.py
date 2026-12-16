@@ -31,7 +31,7 @@ from pathlib import Path
 from typing import Optional
 
 APP_NAME = "Agy Unlock"
-APP_VERSION = "1.3.9"
+APP_VERSION = "1.3.10"
 GITHUB_REPO = "gryuser/agy-unlock-mini"
 FIELD_FROM = b"ineligible"
 FIELD_TO = b"inexigible"
