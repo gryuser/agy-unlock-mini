@@ -1,12 +1,16 @@
 <p align="center">
+  <img src="assets/app.png" width="112" height="112" alt="Agy Unlock" />
+</p>
+
+<h1 align="center">Agy Unlock</h1>
+
+<p align="center">
   <a href="README.md">Русский</a> |
   <b>English</b> |
   <a href="README.fa.md">فارسی</a> |
   <a href="README.zh-Hans.md">简体中文</a> |
   <a href="README.zh-Hant.md">繁體中文</a>
 </p>
-
-# Agy Unlock
 
 Minimal local utility for Antigravity and Agy CLI. Pure Python with zero third-party dependencies, packaged into a **single executable**.
 

@@ -1,12 +1,16 @@
 <p align="center">
+  <img src="assets/app.png" width="112" height="112" alt="Agy Unlock" />
+</p>
+
+<h1 align="center">Agy Unlock</h1>
+
+<p align="center">
   <a href="README.md">Русский</a> |
   <a href="README.en.md">English</a> |
   <a href="README.fa.md">فارسی</a> |
   <a href="README.zh-Hans.md">简体中文</a> |
   <b>繁體中文</b>
 </p>
-
-# Agy Unlock
 
 適用於 Antigravity 與 Agy CLI 的極簡本地工具。純 Python 編寫，無任何第三方相依套件，打包為**單一執行檔**。
 

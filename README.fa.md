@@ -1,4 +1,10 @@
 <p align="center">
+  <img src="assets/app.png" width="112" height="112" alt="Agy Unlock" />
+</p>
+
+<h1 align="center">Agy Unlock</h1>
+
+<p align="center">
   <a href="README.md">Русский</a> |
   <a href="README.en.md">English</a> |
   <b>فارسی</b> |
@@ -7,8 +13,6 @@
 </p>
 
 <div dir="rtl">
-
-# Agy Unlock
 
 ابزار محلی و سبک برای Antigravity و Agy CLI. نوشته‌شده با پایتون خالص بدون وابستگی خارجی و قابل اجرا به‌صورت **یک فایل اجرایی مستقل**.
 
