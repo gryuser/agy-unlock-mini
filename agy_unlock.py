@@ -2072,7 +2072,7 @@ def run_gui(args) -> int:
 
         lang_btn = tk.Menubutton(
             right_hdr,
-            text=f"{LANG_LABELS.get(current_lang, current_lang)} ▾",
+            text="En / 中文 ▾",
             bg=BTN_BG,
             fg=FG,
             activebackground=BTN_HOVER,
@@ -2088,7 +2088,8 @@ def run_gui(args) -> int:
         )
         lang_menu = tk.Menu(lang_btn, tearoff=0, bg=CARD, fg=FG, activebackground=ACCENT, activeforeground="#ffffff")
         for code in SUPPORTED_LANGS:
-            lang_menu.add_command(label=LANG_LABELS[code], command=lambda c=code: set_lang(c))
+            prefix = "✓ " if code == current_lang else "   "
+            lang_menu.add_command(label=f"{prefix}{LANG_LABELS[code]}", command=lambda c=code: set_lang(c))
         lang_btn.configure(menu=lang_menu)
         lang_btn.pack(side="right")
 
