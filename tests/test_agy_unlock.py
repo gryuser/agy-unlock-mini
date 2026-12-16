@@ -149,6 +149,17 @@ class TestSmokeCli(unittest.TestCase):
                 self.assertFalse(path_unit.exists())
                 self.assertFalse(svc_unit.exists())
 
+    def test_self_update_semver_and_uptodate(self) -> None:
+        self.assertEqual(agy_unlock._parse_semver("v1.3.1"), (1, 3, 1))
+        self.assertTrue(agy_unlock._parse_semver("v1.10.0") > agy_unlock._parse_semver("v1.3.1"))
+        args = agy_unlock.build_parser().parse_args(["update"])
+        self.assertEqual(args.command, "update")
+        with mock.patch.object(agy_unlock, "fetch_latest_release", return_value=(f"v{agy_unlock.APP_VERSION}", [], None)):
+            updated, restart, msg = agy_unlock.self_update()
+            self.assertFalse(updated)
+            self.assertFalse(restart)
+            self.assertIn("up to date", msg.lower())
+
 
 if __name__ == "__main__":
     unittest.main()

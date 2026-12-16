@@ -31,7 +31,8 @@ from pathlib import Path
 from typing import Optional
 
 APP_NAME = "Agy Unlock"
-APP_VERSION = "1.3.0"
+APP_VERSION = "1.3.1"
+GITHUB_REPO = "gryuser/agy-unlock-mini"
 FIELD_FROM = b"ineligible"
 FIELD_TO = b"inexigible"
 DEFAULT_PROXY_HOST = "127.0.0.1"
@@ -1127,6 +1128,160 @@ def autopatch_enable(targets: list[Target]) -> tuple[bool, str]:
     return False, "Unsupported platform"
 
 
+# ---------------------------------------------------------------------------
+# Самообновление Agy Unlock (GitHub Releases)
+# ---------------------------------------------------------------------------
+
+def _parse_semver(ver: str) -> tuple[int, ...]:
+    cleaned = ver.strip().lstrip("vV").split("-", 1)[0]
+    parts = []
+    for p in cleaned.split("."):
+        try:
+            parts.append(int(p))
+        except ValueError:
+            parts.append(0)
+    return tuple(parts) or (0,)
+
+
+def _download_to_file(url: str, dest: Path, timeout: float = 30.0) -> None:
+    import urllib.request
+    req = urllib.request.Request(url, headers={"User-Agent": f"AgyUnlock/{APP_VERSION}"})
+    with urllib.request.urlopen(req, timeout=timeout) as resp:
+        data = resp.read()
+    dest.write_bytes(data)
+
+
+def fetch_latest_release(timeout: float = 10.0) -> tuple[Optional[str], list[dict], Optional[str]]:
+    import urllib.request
+    url = f"https://api.github.com/repos/{GITHUB_REPO}/releases/latest"
+    req = urllib.request.Request(
+        url,
+        headers={
+            "User-Agent": f"AgyUnlock/{APP_VERSION}",
+            "Accept": "application/vnd.github+json",
+        },
+    )
+    try:
+        with urllib.request.urlopen(req, timeout=timeout) as resp:
+            payload = json.loads(resp.read().decode("utf-8", errors="replace"))
+        tag = str(payload.get("tag_name") or "").strip()
+        assets = payload.get("assets") if isinstance(payload.get("assets"), list) else []
+        if not tag:
+            return None, [], "empty tag_name"
+        return tag, assets, None
+    except Exception as e:
+        return None, [], str(e)
+
+
+def self_update(on_status=None) -> tuple[bool, bool, str]:
+    """Проверяет и устанавливает новую версию Agy Unlock.
+
+    Возвращает (updated, should_exit_for_restart, message).
+    """
+    def notify(msg: str) -> None:
+        if on_status:
+            try:
+                on_status(msg)
+            except Exception:
+                pass
+
+    notify("Checking GitHub Releases...")
+    tag, assets, err = fetch_latest_release()
+    if err or not tag:
+        return False, False, f"Update check failed: {err or 'unknown error'}"
+
+    if _parse_semver(tag) <= _parse_semver(APP_VERSION):
+        return False, False, f"Already up to date (v{APP_VERSION})"
+
+    is_frozen = bool(getattr(sys, "frozen", False))
+    cur_path = Path(sys.executable if is_frozen else __file__).resolve()
+
+    def _find_asset(suffix: str) -> Optional[str]:
+        for a in assets:
+            name = str(a.get("name") or "")
+            if name.endswith(suffix):
+                return str(a.get("browser_download_url") or "")
+        return None
+
+    try:
+        if not is_frozen:
+            raw_url = f"https://raw.githubusercontent.com/{GITHUB_REPO}/{tag}/agy_unlock.py"
+            notify(f"Downloading {tag} (agy_unlock.py)...")
+            tmp = cur_path.with_name(cur_path.name + ".update.tmp")
+            _download_to_file(raw_url, tmp)
+            if sys.platform != "win32":
+                os.chmod(tmp, cur_path.stat().st_mode | 0o111)
+            os.replace(tmp, cur_path)
+            return True, True, f"Updated to {tag} ({cur_path})"
+
+        if sys.platform.startswith("linux"):
+            asset_url = _find_asset("-linux-x64")
+            tmp = cur_path.with_name(cur_path.name + ".update.tmp")
+            installed = False
+            if asset_url:
+                notify(f"Downloading {tag} (linux-x64)...")
+                _download_to_file(asset_url, tmp, timeout=60.0)
+                os.chmod(tmp, 0o755)
+                probe = subprocess.run([str(tmp), "--help"], capture_output=True, timeout=10)
+                if probe.returncode == 0:
+                    os.replace(tmp, cur_path)
+                    installed = True
+                else:
+                    tmp.unlink(missing_ok=True)
+            if not installed:
+                raw_url = f"https://raw.githubusercontent.com/{GITHUB_REPO}/{tag}/agy_unlock.py"
+                notify(f"Fallback: downloading {tag} (agy_unlock.py)...")
+                _download_to_file(raw_url, tmp)
+                os.chmod(tmp, 0o755)
+                os.replace(tmp, cur_path)
+            return True, True, f"Updated to {tag} ({cur_path})"
+
+        if sys.platform == "win32":
+            asset_url = _find_asset("-win64.exe")
+            if not asset_url:
+                return False, False, f"Windows binary not found in {tag}"
+            notify(f"Downloading {tag} (win64.exe)...")
+            new_exe = cur_path.with_name(cur_path.name + ".new")
+            _download_to_file(asset_url, new_exe, timeout=60.0)
+            bat = cur_path.with_name("agy_unlock_update.cmd")
+            bat.write_text(
+                "@echo off\r\n"
+                "ping -n 2 127.0.0.1 >nul\r\n"
+                f'move /y "{new_exe}" "{cur_path}" >nul\r\n'
+                f'start "" "{cur_path}"\r\n'
+                'del "%~f0"\r\n',
+                encoding="utf-8",
+            )
+            subprocess.Popen(
+                ["cmd", "/c", str(bat)],
+                creationflags=getattr(subprocess, "CREATE_NO_WINDOW", 0),
+            )
+            return True, True, f"Updating to {tag} — restarting..."
+
+        if sys.platform == "darwin":
+            import platform as _plat
+            arch = "arm64" if _plat.machine().lower() in ("arm64", "aarch64") else "x64"
+            asset_url = _find_asset(f"-macos-{arch}.zip")
+            if not asset_url:
+                return False, False, f"macOS {arch} archive not found in {tag}"
+            notify(f"Downloading {tag} (macos-{arch}.zip)...")
+            zip_tmp = Path(tempfile.gettempdir()) / f"AgyUnlock-{tag}.zip"
+            _download_to_file(asset_url, zip_tmp, timeout=60.0)
+            # Find .app bundle parent
+            app_bundle = next((p for p in cur_path.parents if p.suffix == ".app"), None)
+            dest_dir = app_bundle.parent if app_bundle else Path("/Applications")
+            subprocess.run(["ditto", "-xk", str(zip_tmp), str(dest_dir)], check=True, timeout=60)
+            zip_tmp.unlink(missing_ok=True)
+            app_path = dest_dir / "AgyUnlock.app"
+            subprocess.run(["xattr", "-dr", "com.apple.quarantine", str(app_path)], capture_output=True, timeout=15)
+            subprocess.Popen(["open", "-n", str(app_path)])
+            return True, True, f"Updated to {tag} — restarting..."
+
+        return False, False, f"Self-update not supported on {sys.platform}"
+    except Exception as e:
+        return False, False, f"Update failed: {e}"
+
+
 def autopatch_disable() -> tuple[bool, str]:
     removed: list[str] = []
 
@@ -1167,6 +1322,160 @@ def autopatch_disable() -> tuple[bool, str]:
         return True, "already disabled"
 
     return False, "Unsupported platform"
+
+
+# ---------------------------------------------------------------------------
+# Самообновление Agy Unlock (GitHub Releases)
+# ---------------------------------------------------------------------------
+
+def _parse_semver(ver: str) -> tuple[int, ...]:
+    cleaned = ver.strip().lstrip("vV").split("-", 1)[0]
+    parts = []
+    for p in cleaned.split("."):
+        try:
+            parts.append(int(p))
+        except ValueError:
+            parts.append(0)
+    return tuple(parts) or (0,)
+
+
+def _download_to_file(url: str, dest: Path, timeout: float = 30.0) -> None:
+    import urllib.request
+    req = urllib.request.Request(url, headers={"User-Agent": f"AgyUnlock/{APP_VERSION}"})
+    with urllib.request.urlopen(req, timeout=timeout) as resp:
+        data = resp.read()
+    dest.write_bytes(data)
+
+
+def fetch_latest_release(timeout: float = 10.0) -> tuple[Optional[str], list[dict], Optional[str]]:
+    import urllib.request
+    url = f"https://api.github.com/repos/{GITHUB_REPO}/releases/latest"
+    req = urllib.request.Request(
+        url,
+        headers={
+            "User-Agent": f"AgyUnlock/{APP_VERSION}",
+            "Accept": "application/vnd.github+json",
+        },
+    )
+    try:
+        with urllib.request.urlopen(req, timeout=timeout) as resp:
+            payload = json.loads(resp.read().decode("utf-8", errors="replace"))
+        tag = str(payload.get("tag_name") or "").strip()
+        assets = payload.get("assets") if isinstance(payload.get("assets"), list) else []
+        if not tag:
+            return None, [], "empty tag_name"
+        return tag, assets, None
+    except Exception as e:
+        return None, [], str(e)
+
+
+def self_update(on_status=None) -> tuple[bool, bool, str]:
+    """Проверяет и устанавливает новую версию Agy Unlock.
+
+    Возвращает (updated, should_exit_for_restart, message).
+    """
+    def notify(msg: str) -> None:
+        if on_status:
+            try:
+                on_status(msg)
+            except Exception:
+                pass
+
+    notify("Checking GitHub Releases...")
+    tag, assets, err = fetch_latest_release()
+    if err or not tag:
+        return False, False, f"Update check failed: {err or 'unknown error'}"
+
+    if _parse_semver(tag) <= _parse_semver(APP_VERSION):
+        return False, False, f"Already up to date (v{APP_VERSION})"
+
+    is_frozen = bool(getattr(sys, "frozen", False))
+    cur_path = Path(sys.executable if is_frozen else __file__).resolve()
+
+    def _find_asset(suffix: str) -> Optional[str]:
+        for a in assets:
+            name = str(a.get("name") or "")
+            if name.endswith(suffix):
+                return str(a.get("browser_download_url") or "")
+        return None
+
+    try:
+        if not is_frozen:
+            raw_url = f"https://raw.githubusercontent.com/{GITHUB_REPO}/{tag}/agy_unlock.py"
+            notify(f"Downloading {tag} (agy_unlock.py)...")
+            tmp = cur_path.with_name(cur_path.name + ".update.tmp")
+            _download_to_file(raw_url, tmp)
+            if sys.platform != "win32":
+                os.chmod(tmp, cur_path.stat().st_mode | 0o111)
+            os.replace(tmp, cur_path)
+            return True, True, f"Updated to {tag} ({cur_path})"
+
+        if sys.platform.startswith("linux"):
+            asset_url = _find_asset("-linux-x64")
+            tmp = cur_path.with_name(cur_path.name + ".update.tmp")
+            installed = False
+            if asset_url:
+                notify(f"Downloading {tag} (linux-x64)...")
+                _download_to_file(asset_url, tmp, timeout=60.0)
+                os.chmod(tmp, 0o755)
+                probe = subprocess.run([str(tmp), "--help"], capture_output=True, timeout=10)
+                if probe.returncode == 0:
+                    os.replace(tmp, cur_path)
+                    installed = True
+                else:
+                    tmp.unlink(missing_ok=True)
+            if not installed:
+                raw_url = f"https://raw.githubusercontent.com/{GITHUB_REPO}/{tag}/agy_unlock.py"
+                notify(f"Fallback: downloading {tag} (agy_unlock.py)...")
+                _download_to_file(raw_url, tmp)
+                os.chmod(tmp, 0o755)
+                os.replace(tmp, cur_path)
+            return True, True, f"Updated to {tag} ({cur_path})"
+
+        if sys.platform == "win32":
+            asset_url = _find_asset("-win64.exe")
+            if not asset_url:
+                return False, False, f"Windows binary not found in {tag}"
+            notify(f"Downloading {tag} (win64.exe)...")
+            new_exe = cur_path.with_name(cur_path.name + ".new")
+            _download_to_file(asset_url, new_exe, timeout=60.0)
+            bat = cur_path.with_name("agy_unlock_update.cmd")
+            bat.write_text(
+                "@echo off\r\n"
+                "ping -n 2 127.0.0.1 >nul\r\n"
+                f'move /y "{new_exe}" "{cur_path}" >nul\r\n'
+                f'start "" "{cur_path}"\r\n'
+                'del "%~f0"\r\n',
+                encoding="utf-8",
+            )
+            subprocess.Popen(
+                ["cmd", "/c", str(bat)],
+                creationflags=getattr(subprocess, "CREATE_NO_WINDOW", 0),
+            )
+            return True, True, f"Updating to {tag} — restarting..."
+
+        if sys.platform == "darwin":
+            import platform as _plat
+            arch = "arm64" if _plat.machine().lower() in ("arm64", "aarch64") else "x64"
+            asset_url = _find_asset(f"-macos-{arch}.zip")
+            if not asset_url:
+                return False, False, f"macOS {arch} archive not found in {tag}"
+            notify(f"Downloading {tag} (macos-{arch}.zip)...")
+            zip_tmp = Path(tempfile.gettempdir()) / f"AgyUnlock-{tag}.zip"
+            _download_to_file(asset_url, zip_tmp, timeout=60.0)
+            # Find .app bundle parent
+            app_bundle = next((p for p in cur_path.parents if p.suffix == ".app"), None)
+            dest_dir = app_bundle.parent if app_bundle else Path("/Applications")
+            subprocess.run(["ditto", "-xk", str(zip_tmp), str(dest_dir)], check=True, timeout=60)
+            zip_tmp.unlink(missing_ok=True)
+            app_path = dest_dir / "AgyUnlock.app"
+            subprocess.run(["xattr", "-dr", "com.apple.quarantine", str(app_path)], capture_output=True, timeout=15)
+            subprocess.Popen(["open", "-n", str(app_path)])
+            return True, True, f"Updated to {tag} — restarting..."
+
+        return False, False, f"Self-update not supported on {sys.platform}"
+    except Exception as e:
+        return False, False, f"Update failed: {e}"
 
 
 # ---------------------------------------------------------------------------
@@ -1284,6 +1593,7 @@ I18N: dict[str, dict[str, str]] = {
         "btn_refresh": "Обновить",
         "btn_check": "Проверить порт",
         "btn_save": "Сохранить",
+        "btn_update_app": "Обновить Agy Unlock",
         "theme_to_light": "Светлая",
         "theme_to_dark": "Тёмная",
         "settings_footer": "Настройки: {path}",
@@ -1345,6 +1655,7 @@ I18N: dict[str, dict[str, str]] = {
         "btn_refresh": "Refresh",
         "btn_check": "Check port",
         "btn_save": "Save",
+        "btn_update_app": "Update Agy Unlock",
         "theme_to_light": "Light",
         "theme_to_dark": "Dark",
         "settings_footer": "Settings: {path}",
@@ -1406,6 +1717,7 @@ I18N: dict[str, dict[str, str]] = {
         "btn_refresh": "بروزرسانی",
         "btn_check": "بررسی پورت",
         "btn_save": "ذخیره",
+        "btn_update_app": "بروزرسانی Agy Unlock",
         "theme_to_light": "روشن",
         "theme_to_dark": "تیره",
         "settings_footer": "تنظیمات: {path}",
@@ -1467,6 +1779,7 @@ I18N: dict[str, dict[str, str]] = {
         "btn_refresh": "刷新",
         "btn_check": "检测端口",
         "btn_save": "保存",
+        "btn_update_app": "更新 Agy Unlock",
         "theme_to_light": "浅色",
         "theme_to_dark": "深色",
         "settings_footer": "配置文件: {path}",
@@ -1528,6 +1841,7 @@ I18N: dict[str, dict[str, str]] = {
         "btn_refresh": "重新整理",
         "btn_check": "檢查連接埠",
         "btn_save": "儲存",
+        "btn_update_app": "更新 Agy Unlock",
         "theme_to_light": "淺色",
         "theme_to_dark": "深色",
         "settings_footer": "設定檔: {path}",
@@ -1812,6 +2126,20 @@ def run_gui(args) -> int:
 
         theme_lbl = tr("theme_to_light") if current_theme == "dark" else tr("theme_to_dark")
         make_btn(right_hdr, theme_lbl, toggle_theme).pack(side="right", padx=(6, 0))
+
+        def do_self_update() -> None:
+            def worker() -> None:
+                def log_bg(msg: str) -> None:
+                    root.after(0, lambda m=msg: write(m))
+
+                updated, should_exit, msg = self_update(on_status=log_bg)
+                root.after(0, lambda m=msg: write(m))
+                if updated and should_exit:
+                    root.after(900, root.destroy)
+
+            threading.Thread(target=worker, daemon=True).start()
+
+        make_btn(right_hdr, f"↑ {tr('btn_update_app')}", do_self_update).pack(side="right", padx=(6, 0))
 
         lang_btn = tk.Menubutton(
             right_hdr,
@@ -2297,6 +2625,7 @@ def run_tui(args) -> int:
         "theme": saved.get("theme", "dark"),
     }
     logs: list[str] = []
+    restart_after_update = False
 
     def tr(key: str, **kwargs) -> str:
         table = I18N.get(state["lang"], I18N["ru"])
@@ -2491,6 +2820,7 @@ def run_tui(args) -> int:
                 ("autopatch", ap_label),
                 ("check", tr("btn_check")),
                 ("refresh", tr("btn_refresh")),
+                ("update_app", tr("btn_update_app")),
                 ("mode", f"Mode: {mode_label(state['mode'])}"),
                 ("edit_proxy", f"{tr('host')} {state['host']} / {tr('port')} {state['port']}"),
                 ("lang", f"Language: {LANG_LABELS.get(state['lang'], state['lang'])}"),
@@ -2560,6 +2890,16 @@ def run_tui(args) -> int:
                     do_check_port()
                 elif act == "refresh":
                     refresh_cache(log_it=True)
+                elif act == "update_app":
+                    nonlocal restart_after_update
+                    def _on_st(m: str) -> None:
+                        add_log(m)
+                        render()
+                    updated, should_restart, msg = self_update(on_status=_on_st)
+                    add_log(msg)
+                    if updated and should_restart:
+                        restart_after_update = True
+                        return 0
                 elif act == "mode":
                     idx = modes.index(state["mode"]) if state["mode"] in modes else 0
                     state["mode"] = modes[(idx + 1) % len(modes)]
@@ -2583,7 +2923,14 @@ def run_tui(args) -> int:
                 elif act == "quit":
                     return 0
 
-    return curses.wrapper(_tui_main)
+    rc = curses.wrapper(_tui_main)
+    if restart_after_update:
+        cmd = _self_command() + ["tui"]
+        try:
+            os.execv(cmd[0], cmd)
+        except Exception:
+            print("Agy Unlock updated. Please run agy-unlock again.")
+    return rc
 
 
 # ---------------------------------------------------------------------------
@@ -2638,7 +2985,7 @@ def build_parser() -> argparse.ArgumentParser:
     p.add_argument("--json", action="store_true", help="вывод status в JSON")
     p.add_argument("--smoke-test", action="store_true", help="проверка запуска (для CI)")
     p.add_argument("--smoke-report", help="путь для JSON-отчёта --smoke-test")
-    p.add_argument("command", choices=["status", "patch", "unpatch", "autopatch", "run", "gui", "tui", "help"], nargs="?", default=None)
+    p.add_argument("command", choices=["status", "patch", "unpatch", "autopatch", "update", "run", "gui", "tui", "help"], nargs="?", default=None)
     p.add_argument("rest", nargs=argparse.REMAINDER, help="для run: [desktop|cli] [-- аргументы agy]; для autopatch: [on|off|status]")
     return p
 
@@ -2725,6 +3072,11 @@ def main(argv: Optional[list[str]] = None) -> int:
         enabled, desc = autopatch_status()
         print(f"Auto-patch: {'ON' if enabled else 'OFF'} ({desc})")
         return 0
+
+    if args.command == "update":
+        updated, _, msg = self_update(on_status=lambda m: print(m))
+        print(msg)
+        return 0 if (updated or "up to date" in msg.lower()) else 1
 
     if args.command == "run":
         kind, extra = parse_run(args.rest)
