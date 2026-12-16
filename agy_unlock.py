@@ -395,26 +395,26 @@ def detect_system_proxy() -> Optional[str]:
     return _pick_windows_proxy(server)
 
 
-def resolve_proxy_settings(host: str, port: int, mode: str) -> tuple[Optional[str], str]:
+def resolve_proxy_settings(host: str, port: int, mode: str, lang: str = "ru") -> tuple[Optional[str], str]:
     """Выбирает прокси по настройкам: локальный порт -> env -> системный -> напрямую (VPN/TUN)."""
     url = build_proxy_url(host, port)
     if mode == "off":
-        return None, "режим настроек: без прокси"
+        return None, _tr(lang, "proxy_why_off")
     if mode == "on":
         if is_port_open(host, port):
-            return url, "режим настроек: всегда использовать (порт открыт)"
-        return url, "режим настроек: всегда использовать (внимание: порт закрыт)"
+            return url, _tr(lang, "proxy_why_on_open")
+        return url, _tr(lang, "proxy_why_on_closed")
     if is_port_open(host, port):
-        return url, f"режим auto: локальный прокси {host}:{port} открыт"
+        return url, _tr(lang, "proxy_why_auto_local", host=host, port=port)
     env_proxy = detect_env_proxy()
     if env_proxy:
         normalized = _normalize_proxy_url(env_proxy)
         if normalized:
-            return normalized, "режим auto: прокси из переменных окружения"
+            return normalized, _tr(lang, "proxy_why_auto_env")
     sys_proxy = detect_system_proxy()
     if sys_proxy:
-        return sys_proxy, "режим auto: системный прокси ОС"
-    return None, f"режим auto: прокси не найден — напрямую (VPN/TUN или ошибка региона)"
+        return sys_proxy, _tr(lang, "proxy_why_auto_sys")
+    return None, _tr(lang, "proxy_why_auto_direct")
 
 
 # ---------------------------------------------------------------------------
@@ -647,7 +647,7 @@ def inspect_binary(path: Path) -> dict:
     return info
 
 
-def _atomic_replace_bytes(path: Path, old: bytes, new: bytes) -> int:
+def _atomic_replace_bytes(path: Path, old: bytes, new: bytes, lang: str = "ru") -> int:
     """Заменяет old -> new (одинаковая длина) через временный файл рядом."""
     assert len(old) == len(new)
     tmp = path.with_name(f"{path.name}.{os.getpid()}.agy-tmp")
@@ -680,7 +680,7 @@ def _atomic_replace_bytes(path: Path, old: bytes, new: bytes) -> int:
             except OSError:
                 pass
             raise PermissionError(
-                f"Файл занят: {path}. Закрой Antigravity / agy и повтори."
+                _tr(lang, "patch_busy", path=path)
             ) from e
         return replaced
     except Exception:
@@ -692,13 +692,13 @@ def _atomic_replace_bytes(path: Path, old: bytes, new: bytes) -> int:
         raise
 
 
-def _ensure_macos_signature(path: Path) -> Optional[str]:
+def _ensure_macos_signature(path: Path, lang: str = "ru") -> Optional[str]:
     """На macOS после правки Mach-O подпись становится невалидной; переподписываем ad-hoc."""
     if sys.platform != "darwin":
         return None
     codesign = shutil.which("codesign")
     if not codesign:
-        return "codesign не найден — бинарник может не запуститься (нужны Xcode Command Line Tools)"
+        return _tr(lang, "codesign_missing")
     try:
         verify = subprocess.run(
             [codesign, "--verify", "--quiet", str(path)],
@@ -711,51 +711,51 @@ def _ensure_macos_signature(path: Path) -> Optional[str]:
             capture_output=True, text=True, timeout=60,
         )
     except (OSError, subprocess.SubprocessError) as e:
-        return f"ошибка codesign: {e}"
+        return _tr(lang, "codesign_err", err=e)
     if result.returncode == 0:
-        return "подпись обновлена (ad-hoc)"
+        return _tr(lang, "codesign_ok")
     lines = (result.stderr or result.stdout or "").strip().splitlines()
     detail = f": {lines[-1]}" if lines else ""
-    return f"codesign не смог переподписать{detail}"
+    return _tr(lang, "codesign_fail", detail=detail)
 
 
-def patch_target(target: Target, undo: bool = False) -> tuple[bool, str]:
+def patch_target(target: Target, undo: bool = False, lang: str = "ru") -> tuple[bool, str]:
     """Возвращает (изменено, сообщение)."""
     info = inspect_binary(target.resolved)
     state = info["state"]
     if state != "patched" and state != "unpatched":
         if state == "missing":
-            return False, "файл не найден"
+            return False, _tr(lang, "patch_missing")
         if state == "not_binary":
-            return False, "не бинарник (скрипт/обёртка?) — пропускаю"
+            return False, _tr(lang, "patch_not_binary")
         if state == "mixed":
-            return False, "смешанное состояние: есть и ineligible, и inexigible — не трогаю"
+            return False, _tr(lang, "patch_mixed")
         if state == "unknown":
-            return False, "не найдено поле ineligible — другая версия? не трогаю"
-        return False, f"ошибка чтения: {info.get('error', state)}"
+            return False, _tr(lang, "patch_unknown")
+        return False, _tr(lang, "patch_read_err", err=info.get("error", state))
 
     if not undo:
         if state == "patched":
-            note = _ensure_macos_signature(target.resolved)
-            return False, "уже пропатчен" + (f"; {note}" if note else "")
+            note = _ensure_macos_signature(target.resolved, lang=lang)
+            return False, _tr(lang, "patch_already") + (f"; {note}" if note else "")
         old, new = FIELD_FROM, FIELD_TO
-        verb = "пропатчен"
+        done_key = "patch_done"
     else:
         if state == "unpatched":
-            return False, "уже чистый"
+            return False, _tr(lang, "patch_clean")
         old, new = FIELD_TO, FIELD_FROM
-        verb = "откачен"
+        done_key = "patch_undone"
 
     try:
-        n = _atomic_replace_bytes(target.resolved, old, new)
+        n = _atomic_replace_bytes(target.resolved, old, new, lang=lang)
     except PermissionError:
         raise
     except OSError as e:
-        return False, f"ошибка записи: {e}"
+        return False, _tr(lang, "patch_write_err", err=e)
     if n == 0:
-        return False, "нечего заменять"
-    note = _ensure_macos_signature(target.resolved)
-    return True, f"{verb} (замен: {n})" + (f"; {note}" if note else "")
+        return False, _tr(lang, "patch_nothing")
+    note = _ensure_macos_signature(target.resolved, lang=lang)
+    return True, _tr(lang, done_key, n=n) + (f"; {note}" if note else "")
 
 
 # ---------------------------------------------------------------------------
@@ -793,7 +793,10 @@ def _merge_no_proxy(old: Optional[str]) -> str:
 
 
 def make_env(proxy: Optional[str]) -> dict[str, str]:
-    env = os.environ.copy()
+    env = {
+        k: v for k, v in os.environ.items()
+        if not k.startswith(("_MEI", "_PYI")) and k not in ("TCL_LIBRARY", "TK_LIBRARY")
+    }
     if proxy:
         for key in ("AG_LS_PROXY", "HTTPS_PROXY", "https_proxy", "HTTP_PROXY", "http_proxy"):
             env[key] = proxy
@@ -1030,7 +1033,7 @@ def autopatch_status() -> tuple[bool, str]:
     return False, "unsupported"
 
 
-def autopatch_enable(targets: list[Target]) -> tuple[bool, str]:
+def autopatch_enable(targets: list[Target], lang: str = "ru") -> tuple[bool, str]:
     cmd = _self_command() + ["patch"]
 
     if sys.platform.startswith("linux"):
@@ -1091,7 +1094,7 @@ def autopatch_enable(targets: list[Target]) -> tuple[bool, str]:
         import plistlib
         watch_paths = sorted({str(t.resolved) for t in targets})
         if not watch_paths:
-            return False, "No targets found to watch"
+            return False, _tr(lang, "ap_no_targets")
         agents_dir = Path.home() / "Library" / "LaunchAgents"
         agents_dir.mkdir(parents=True, exist_ok=True)
         plist_path = agents_dir / f"{AUTOPATCH_LAUNCHD_LABEL}.plist"
@@ -1128,7 +1131,7 @@ def autopatch_enable(targets: list[Target]) -> tuple[bool, str]:
     return False, "Unsupported platform"
 
 
-def autopatch_disable() -> tuple[bool, str]:
+def autopatch_disable(lang: str = "ru") -> tuple[bool, str]:
     removed: list[str] = []
 
     if sys.platform.startswith("linux"):
@@ -1146,15 +1149,15 @@ def autopatch_disable() -> tuple[bool, str]:
             lines = [ln for ln in cron.splitlines() if AUTOPATCH_CRON_TAG not in ln]
             if _crontab_write(("\n".join(lines) + "\n") if lines else ""):
                 removed.append("cron")
-        return True, ("removed: " + ", ".join(removed)) if removed else "already disabled"
+        return True, _tr(lang, "ap_removed", items=", ".join(removed)) if removed else _tr(lang, "ap_already_off")
 
     if sys.platform == "darwin":
         plist_path = Path.home() / "Library" / "LaunchAgents" / f"{AUTOPATCH_LAUNCHD_LABEL}.plist"
         if plist_path.exists():
             subprocess.run(["launchctl", "unload", str(plist_path)], capture_output=True, timeout=10)
             plist_path.unlink(missing_ok=True)
-            return True, "removed: launchd"
-        return True, "already disabled"
+            return True, _tr(lang, "ap_removed", items="launchd")
+        return True, _tr(lang, "ap_already_off")
 
     if sys.platform == "win32":
         res = subprocess.run(
@@ -1164,10 +1167,10 @@ def autopatch_disable() -> tuple[bool, str]:
             timeout=15,
         )
         if res.returncode == 0:
-            return True, "removed: Task Scheduler"
-        return True, "already disabled"
+            return True, _tr(lang, "ap_removed", items="Task Scheduler")
+        return True, _tr(lang, "ap_already_off")
 
-    return False, "Unsupported platform"
+    return False, _tr(lang, "ap_unsupported")
 
 
 # ---------------------------------------------------------------------------
@@ -1266,7 +1269,7 @@ def fetch_latest_release(timeout: float = 10.0) -> tuple[Optional[str], list[dic
         return None, [], str(e)
 
 
-def self_update(on_status=None) -> tuple[bool, bool, str]:
+def self_update(on_status=None, lang: str = "ru") -> tuple[bool, bool, str]:
     """Проверяет и устанавливает новую версию Agy Unlock.
 
     Возвращает (updated, should_exit_for_restart, message).
@@ -1278,13 +1281,13 @@ def self_update(on_status=None) -> tuple[bool, bool, str]:
             except Exception:
                 pass
 
-    notify("Checking GitHub Releases...")
+    notify(_tr(lang, "upd_checking"))
     tag, assets, err = fetch_latest_release()
     if err or not tag:
-        return False, False, f"Update check failed: {err or 'unknown error'}"
+        return False, False, _tr(lang, "upd_check_fail", err=err or "unknown error")
 
     if _parse_semver(tag) <= _parse_semver(APP_VERSION):
-        return False, False, f"Already up to date (v{APP_VERSION})"
+        return False, False, _tr(lang, "upd_latest", ver=APP_VERSION)
 
     is_frozen = bool(getattr(sys, "frozen", False))
     cur_path = Path(sys.executable if is_frozen else __file__).resolve()
@@ -1299,20 +1302,20 @@ def self_update(on_status=None) -> tuple[bool, bool, str]:
     try:
         if not is_frozen:
             raw_url = f"https://raw.githubusercontent.com/{GITHUB_REPO}/{tag}/agy_unlock.py"
-            notify(f"Downloading {tag} (agy_unlock.py)...")
+            notify(_tr(lang, "upd_downloading", tag=tag, kind="agy_unlock.py"))
             tmp = cur_path.with_name(cur_path.name + ".update.tmp")
             _download_to_file(raw_url, tmp)
             if sys.platform != "win32":
                 os.chmod(tmp, cur_path.stat().st_mode | 0o111)
             os.replace(tmp, cur_path)
-            return True, True, f"Updated to {tag} ({cur_path})"
+            return True, True, _tr(lang, "upd_done", tag=tag, path=cur_path)
 
         if sys.platform.startswith("linux"):
             asset_url = _find_asset("-linux-x64")
             tmp = cur_path.with_name(cur_path.name + ".update.tmp")
             installed = False
             if asset_url:
-                notify(f"Downloading {tag} (linux-x64)...")
+                notify(_tr(lang, "upd_downloading", tag=tag, kind="linux-x64"))
                 _download_to_file(asset_url, tmp, timeout=60.0)
                 os.chmod(tmp, 0o755)
                 probe = subprocess.run([str(tmp), "--help"], capture_output=True, timeout=10)
@@ -1323,17 +1326,17 @@ def self_update(on_status=None) -> tuple[bool, bool, str]:
                     tmp.unlink(missing_ok=True)
             if not installed:
                 raw_url = f"https://raw.githubusercontent.com/{GITHUB_REPO}/{tag}/agy_unlock.py"
-                notify(f"Fallback: downloading {tag} (agy_unlock.py)...")
+                notify(_tr(lang, "upd_downloading", tag=tag, kind="agy_unlock.py"))
                 _download_to_file(raw_url, tmp)
                 os.chmod(tmp, 0o755)
                 os.replace(tmp, cur_path)
-            return True, True, f"Updated to {tag} ({cur_path})"
+            return True, True, _tr(lang, "upd_done", tag=tag, path=cur_path)
 
         if sys.platform == "win32":
             asset_url = _find_asset("-win64.exe")
             if not asset_url:
-                return False, False, f"Windows binary not found in {tag}"
-            notify(f"Downloading {tag} (win64.exe)...")
+                return False, False, _tr(lang, "upd_no_asset", plat="Windows", tag=tag)
+            notify(_tr(lang, "upd_downloading", tag=tag, kind="win64.exe"))
             new_exe = cur_path.with_name(cur_path.name + ".new")
             _download_to_file(asset_url, new_exe, timeout=60.0)
             bat = cur_path.with_name("agy_unlock_update.cmd")
@@ -1365,18 +1368,17 @@ def self_update(on_status=None) -> tuple[bool, bool, str]:
                 close_fds=True,
                 creationflags=flags,
             )
-            return True, True, f"Updating to {tag} — restarting..."
+            return True, True, _tr(lang, "upd_restarting", tag=tag)
 
         if sys.platform == "darwin":
             import platform as _plat
             arch = "arm64" if _plat.machine().lower() in ("arm64", "aarch64") else "x64"
             asset_url = _find_asset(f"-macos-{arch}.zip")
             if not asset_url:
-                return False, False, f"macOS {arch} archive not found in {tag}"
-            notify(f"Downloading {tag} (macos-{arch}.zip)...")
+                return False, False, _tr(lang, "upd_no_asset", plat=f"macOS {arch}", tag=tag)
+            notify(_tr(lang, "upd_downloading", tag=tag, kind=f"macos-{arch}.zip"))
             zip_tmp = Path(tempfile.gettempdir()) / f"AgyUnlock-{tag}.zip"
             _download_to_file(asset_url, zip_tmp, timeout=60.0)
-            # Find .app bundle parent
             app_bundle = next((p for p in cur_path.parents if p.suffix == ".app"), None)
             dest_dir = app_bundle.parent if app_bundle else Path("/Applications")
             subprocess.run(["ditto", "-xk", str(zip_tmp), str(dest_dir)], check=True, timeout=60)
@@ -1384,11 +1386,11 @@ def self_update(on_status=None) -> tuple[bool, bool, str]:
             app_path = dest_dir / "AgyUnlock.app"
             subprocess.run(["xattr", "-dr", "com.apple.quarantine", str(app_path)], capture_output=True, timeout=15)
             subprocess.Popen(["open", "-n", str(app_path)])
-            return True, True, f"Updated to {tag} — restarting..."
+            return True, True, _tr(lang, "upd_restarting", tag=tag)
 
-        return False, False, f"Self-update not supported on {sys.platform}"
+        return False, False, _tr(lang, "upd_unsupported", plat=sys.platform)
     except Exception as e:
-        return False, False, f"Update failed: {e}"
+        return False, False, _tr(lang, "upd_fail", err=e)
 
 
 # ---------------------------------------------------------------------------
@@ -1419,15 +1421,6 @@ def _can_start_gui() -> bool:
     except Exception:
         return False
 
-
-def run_gui(args) -> int:
-    _enable_dpi_awareness()
-    try:
-        import tkinter as tk
-        from tkinter import scrolledtext
-    except Exception as e:
-        print(f"tkinter недоступен: {e}. Используй команды status/patch/run.", file=sys.stderr)
-        return 1
 
 THEMES: dict[str, dict[str, str]] = {
     "dark": {
@@ -1550,6 +1543,55 @@ I18N: dict[str, dict[str, str]] = {
         "log_proxy_direct": "не используется, напрямую",
         "log_launch_err": "Ошибка запуска: {err}",
         "log_err": "{label}: ОШИБКА: {err}",
+        "proxy_why_off": "режим настроек: без прокси",
+        "proxy_why_on_open": "режим настроек: всегда использовать (порт открыт)",
+        "proxy_why_on_closed": "режим настроек: всегда использовать (внимание: порт закрыт)",
+        "proxy_why_auto_local": "режим auto: локальный прокси {host}:{port} открыт",
+        "proxy_why_auto_env": "режим auto: прокси из переменных окружения",
+        "proxy_why_auto_sys": "режим auto: системный прокси ОС",
+        "proxy_why_auto_direct": "режим auto: прокси не найден — напрямую (VPN/TUN или ошибка региона)",
+        "patch_busy": "Файл занят: {path}. Закрой Antigravity / agy и повтори.",
+        "patch_missing": "файл не найден",
+        "patch_not_binary": "не бинарник (скрипт/обёртка?) — пропускаю",
+        "patch_mixed": "смешанное состояние: есть и ineligible, и inexigible — не трогаю",
+        "patch_unknown": "не найдено поле ineligible — другая версия? не трогаю",
+        "patch_read_err": "ошибка чтения: {err}",
+        "patch_write_err": "ошибка записи: {err}",
+        "patch_already": "уже пропатчен",
+        "patch_clean": "уже чистый",
+        "patch_nothing": "нечего заменять",
+        "patch_done": "пропатчен (замен: {n})",
+        "patch_undone": "откачен (замен: {n})",
+        "codesign_missing": "codesign не найден — бинарник может не запуститься (нужны Xcode CLI Tools)",
+        "codesign_err": "ошибка codesign: {err}",
+        "codesign_ok": "подпись обновлена (ad-hoc)",
+        "codesign_fail": "codesign не смог переподписать{detail}",
+        "upd_checking": "Проверка обновлений на GitHub Releases...",
+        "upd_check_fail": "Ошибка проверки обновлений: {err}",
+        "upd_latest": "Уже установлена последняя версия (v{ver})",
+        "upd_downloading": "Скачивание {tag} ({kind})...",
+        "upd_done": "Обновлено до {tag} ({path})",
+        "upd_restarting": "Обновление до {tag} — перезапуск...",
+        "upd_no_asset": "Сборка для {plat} не найдена в релизе {tag}",
+        "upd_unsupported": "Самообновление не поддерживается на {plat}",
+        "upd_fail": "Ошибка обновления: {err}",
+        "upd_in_progress": "Обновление уже выполняется...",
+        "ap_btn_on": "Автопатч: ВКЛ ({desc})",
+        "ap_btn_off": "Автопатч: ВЫКЛ",
+        "ap_log_on": "Автопатч включён ({desc})",
+        "ap_log_off": "Автопатч выключен ({desc})",
+        "ap_log_err": "Ошибка автопатча: {desc}",
+        "ap_already_off": "уже выключен",
+        "ap_removed": "удалено: {items}",
+        "ap_no_targets": "цели не найдены",
+        "ap_unsupported": "не поддерживается на этой ОС",
+        "tui_menu": "МЕНЮ",
+        "tui_mode": "Режим: {mode}",
+        "tui_lang": "Язык: {lang}",
+        "tui_quit": "Выход (q)",
+        "tui_found": "Найдено целей: {n}",
+        "tui_saved": "Сохранено: {host}:{port}",
+        "tui_footer": "↑/↓: выбор   Enter/Пробел: действие   r: обновить   q: выход",
     },
     "en": {
         "subtitle": "Local patch (ineligible → inexigible) and proxy launcher",
@@ -1612,6 +1654,55 @@ I18N: dict[str, dict[str, str]] = {
         "log_proxy_direct": "direct (no proxy)",
         "log_launch_err": "Launch error: {err}",
         "log_err": "{label}: ERROR: {err}",
+        "proxy_why_off": "settings: no proxy",
+        "proxy_why_on_open": "settings: always use (port open)",
+        "proxy_why_on_closed": "settings: always use (warning: port closed)",
+        "proxy_why_auto_local": "auto: local proxy {host}:{port} is open",
+        "proxy_why_auto_env": "auto: proxy from environment variables",
+        "proxy_why_auto_sys": "auto: OS system proxy",
+        "proxy_why_auto_direct": "auto: no proxy found — direct (VPN/TUN or region error)",
+        "patch_busy": "File is in use: {path}. Close Antigravity / agy and retry.",
+        "patch_missing": "file not found",
+        "patch_not_binary": "not a binary (script/wrapper?) — skipping",
+        "patch_mixed": "mixed state: both ineligible and inexigible found — skipping",
+        "patch_unknown": "field ineligible not found — different version? skipping",
+        "patch_read_err": "read error: {err}",
+        "patch_write_err": "write error: {err}",
+        "patch_already": "already patched",
+        "patch_clean": "already clean",
+        "patch_nothing": "nothing to replace",
+        "patch_done": "patched (replacements: {n})",
+        "patch_undone": "reverted (replacements: {n})",
+        "codesign_missing": "codesign not found — binary may fail to launch (install Xcode CLI Tools)",
+        "codesign_err": "codesign error: {err}",
+        "codesign_ok": "re-signed (ad-hoc)",
+        "codesign_fail": "codesign failed{detail}",
+        "upd_checking": "Checking GitHub Releases...",
+        "upd_check_fail": "Update check failed: {err}",
+        "upd_latest": "Already up to date (v{ver})",
+        "upd_downloading": "Downloading {tag} ({kind})...",
+        "upd_done": "Updated to {tag} ({path})",
+        "upd_restarting": "Updating to {tag} — restarting...",
+        "upd_no_asset": "{plat} build not found in release {tag}",
+        "upd_unsupported": "Self-update not supported on {plat}",
+        "upd_fail": "Update failed: {err}",
+        "upd_in_progress": "Update is already in progress...",
+        "ap_btn_on": "Auto-patch: ON ({desc})",
+        "ap_btn_off": "Auto-patch: OFF",
+        "ap_log_on": "Auto-patch enabled ({desc})",
+        "ap_log_off": "Auto-patch disabled ({desc})",
+        "ap_log_err": "Auto-patch error: {desc}",
+        "ap_already_off": "already disabled",
+        "ap_removed": "removed: {items}",
+        "ap_no_targets": "no targets found",
+        "ap_unsupported": "unsupported platform",
+        "tui_menu": "MENU",
+        "tui_mode": "Mode: {mode}",
+        "tui_lang": "Language: {lang}",
+        "tui_quit": "Quit (q)",
+        "tui_found": "Targets found: {n}",
+        "tui_saved": "Saved: {host}:{port}",
+        "tui_footer": "↑/↓: select   Enter/Space: run   r: refresh   q: quit",
     },
     "fa": {
         "subtitle": "پچ محلی (ineligible → inexigible) و اجرا با پروکسی",
@@ -1674,6 +1765,55 @@ I18N: dict[str, dict[str, str]] = {
         "log_proxy_direct": "مستقیم (بدون پروکسی)",
         "log_launch_err": "خطای اجرا: {err}",
         "log_err": "{label}: خطا: {err}",
+        "proxy_why_off": "تنظیمات: بدون پروکسی",
+        "proxy_why_on_open": "تنظیمات: همیشه استفاده شود (پورت باز است)",
+        "proxy_why_on_closed": "تنظیمات: همیشه استفاده شود (هشدار: پورت بسته است)",
+        "proxy_why_auto_local": "حالت خودکار: پروکسی محلی {host}:{port} باز است",
+        "proxy_why_auto_env": "حالت خودکار: پروکسی از متغیرهای محیطی",
+        "proxy_why_auto_sys": "حالت خودکار: پروکسی سیستم‌عامل",
+        "proxy_why_auto_direct": "حالت خودکار: پروکسی پیدا نشد — مستقیم (VPN/TUN یا خطای منطقه)",
+        "patch_busy": "فایل در حال استفاده است: {path}. برنامه Antigravity / agy را ببندید و دوباره تلاش کنید.",
+        "patch_missing": "فایل پیدا نشد",
+        "patch_not_binary": "فایل باینری نیست — رد شد",
+        "patch_mixed": "وضعیت ترکیبی (ineligible و inexigible) — تغییر داده نشد",
+        "patch_unknown": "فیلد ineligible پیدا نشد — رد شد",
+        "patch_read_err": "خطای خواندن: {err}",
+        "patch_write_err": "خطای نوشتن: {err}",
+        "patch_already": "قبلاً پچ شده است",
+        "patch_clean": "قبلاً اصلی (بدون پچ) است",
+        "patch_nothing": "موردی برای جایگزینی نیست",
+        "patch_done": "پچ شد (تعداد جایگزینی: {n})",
+        "patch_undone": "بازگردانی شد (تعداد جایگزینی: {n})",
+        "codesign_missing": "ابزار codesign پیدا نشد (Xcode CLI Tools لازم است)",
+        "codesign_err": "خطای codesign: {err}",
+        "codesign_ok": "امضای مجدد انجام شد (ad-hoc)",
+        "codesign_fail": "امضای مجدد ناموفق بود{detail}",
+        "upd_checking": "در حال بررسی GitHub Releases...",
+        "upd_check_fail": "خطا در بررسی بروزرسانی: {err}",
+        "upd_latest": "نسخه شما به‌روز است (v{ver})",
+        "upd_downloading": "در حال دانلود {tag} ({kind})...",
+        "upd_done": "به نسخه {tag} بروزرسانی شد ({path})",
+        "upd_restarting": "بروزرسانی به {tag} — راه‌اندازی مجدد...",
+        "upd_no_asset": "فایل {plat} در نسخه {tag} پیدا نشد",
+        "upd_unsupported": "بروزرسانی خودکار در {plat} پشتیبانی نمی‌شود",
+        "upd_fail": "خطای بروزرسانی: {err}",
+        "upd_in_progress": "بروزرسانی در حال انجام است...",
+        "ap_btn_on": "پچ خودکار: روشن ({desc})",
+        "ap_btn_off": "پچ خودکار: خاموش",
+        "ap_log_on": "پچ خودکار فعال شد ({desc})",
+        "ap_log_off": "پچ خودکار غیرفعال شد ({desc})",
+        "ap_log_err": "خطای پچ خودکار: {desc}",
+        "ap_already_off": "قبلاً غیرفعال است",
+        "ap_removed": "حذف شد: {items}",
+        "ap_no_targets": "هدفی پیدا نشد",
+        "ap_unsupported": "پشتیبانی نمی‌شود",
+        "tui_menu": "منو",
+        "tui_mode": "حالت: {mode}",
+        "tui_lang": "زبان: {lang}",
+        "tui_quit": "خروج (q)",
+        "tui_found": "تعداد اهداف: {n}",
+        "tui_saved": "ذخیره شد: {host}:{port}",
+        "tui_footer": "↑/↓: انتخاب   Enter/Space: اجرا   r: بروزرسانی   q: خروج",
     },
     "zh-Hans": {
         "subtitle": "本地补丁 (ineligible → inexigible) 与代理启动器",
@@ -1736,6 +1876,55 @@ I18N: dict[str, dict[str, str]] = {
         "log_proxy_direct": "直连（不使用代理）",
         "log_launch_err": "启动错误: {err}",
         "log_err": "{label}: 错误: {err}",
+        "proxy_why_off": "设置：不使用代理",
+        "proxy_why_on_open": "设置：始终使用（端口已开放）",
+        "proxy_why_on_closed": "设置：始终使用（警告：端口未开放）",
+        "proxy_why_auto_local": "自动模式：本地代理 {host}:{port} 已开放",
+        "proxy_why_auto_env": "自动模式：使用环境变量代理",
+        "proxy_why_auto_sys": "自动模式：使用系统代理",
+        "proxy_why_auto_direct": "自动模式：未找到代理 — 直连（VPN/TUN 或地区限制）",
+        "patch_busy": "文件被占用：{path}。请关闭 Antigravity / agy 后重试。",
+        "patch_missing": "文件未找到",
+        "patch_not_binary": "非二进制文件 — 已跳过",
+        "patch_mixed": "混合状态（同时存在 ineligible 和 inexigible）— 未修改",
+        "patch_unknown": "未找到 ineligible 字段 — 已跳过",
+        "patch_read_err": "读取错误：{err}",
+        "patch_write_err": "写入错误：{err}",
+        "patch_already": "已打补丁",
+        "patch_clean": "已是原始状态",
+        "patch_nothing": "无需替换",
+        "patch_done": "已打补丁（替换：{n}）",
+        "patch_undone": "已还原（替换：{n}）",
+        "codesign_missing": "未找到 codesign（需要安装 Xcode CLI Tools）",
+        "codesign_err": "codesign 错误：{err}",
+        "codesign_ok": "已重新签名 (ad-hoc)",
+        "codesign_fail": "codesign 签名失败{detail}",
+        "upd_checking": "正在检查 GitHub Releases...",
+        "upd_check_fail": "检查更新失败：{err}",
+        "upd_latest": "已是最新版本 (v{ver})",
+        "upd_downloading": "正在下载 {tag} ({kind})...",
+        "upd_done": "已更新至 {tag} ({path})",
+        "upd_restarting": "正在更新至 {tag} — 即将重启...",
+        "upd_no_asset": "版本 {tag} 中未找到 {plat} 构建",
+        "upd_unsupported": "{plat} 暂不支持自动更新",
+        "upd_fail": "更新失败：{err}",
+        "upd_in_progress": "正在更新中...",
+        "ap_btn_on": "自动补丁：开 ({desc})",
+        "ap_btn_off": "自动补丁：关",
+        "ap_log_on": "已开启自动补丁 ({desc})",
+        "ap_log_off": "已关闭自动补丁 ({desc})",
+        "ap_log_err": "自动补丁错误：{desc}",
+        "ap_already_off": "已处于关闭状态",
+        "ap_removed": "已移除：{items}",
+        "ap_no_targets": "未找到目标",
+        "ap_unsupported": "不支持当前系统",
+        "tui_menu": "菜单",
+        "tui_mode": "模式：{mode}",
+        "tui_lang": "语言：{lang}",
+        "tui_quit": "退出 (q)",
+        "tui_found": "已发现目标：{n}",
+        "tui_saved": "已保存：{host}:{port}",
+        "tui_footer": "↑/↓: 选择   Enter/Space: 执行   r: 刷新   q: 退出",
     },
     "zh-Hant": {
         "subtitle": "本地修補程式 (ineligible → inexigible) 與代理啟動器",
@@ -1798,8 +1987,63 @@ I18N: dict[str, dict[str, str]] = {
         "log_proxy_direct": "直連（不使用代理）",
         "log_launch_err": "啟動錯誤: {err}",
         "log_err": "{label}: 錯誤: {err}",
+        "proxy_why_off": "設定：不使用代理",
+        "proxy_why_on_open": "設定：永遠使用（連接埠已開啟）",
+        "proxy_why_on_closed": "設定：永遠使用（警告：連接埠未開啟）",
+        "proxy_why_auto_local": "自動模式：本地代理 {host}:{port} 已開啟",
+        "proxy_why_auto_env": "自動模式：使用環境變數代理",
+        "proxy_why_auto_sys": "自動模式：使用系統代理",
+        "proxy_why_auto_direct": "自動模式：找不到代理 — 直連（VPN/TUN 或地區限制）",
+        "patch_busy": "檔案使用中：{path}。請關閉 Antigravity / agy 後重試。",
+        "patch_missing": "找不到檔案",
+        "patch_not_binary": "非二進位檔 — 已略過",
+        "patch_mixed": "混合狀態（同時存在 ineligible 與 inexigible）— 未修改",
+        "patch_unknown": "找不到 ineligible 欄位 — 已略過",
+        "patch_read_err": "讀取錯誤：{err}",
+        "patch_write_err": "寫入錯誤：{err}",
+        "patch_already": "已修補",
+        "patch_clean": "已是原始狀態",
+        "patch_nothing": "無需替換",
+        "patch_done": "已修補（替換：{n}）",
+        "patch_undone": "已還原（替換：{n}）",
+        "codesign_missing": "找不到 codesign（需安裝 Xcode CLI Tools）",
+        "codesign_err": "codesign 錯誤：{err}",
+        "codesign_ok": "已重新簽章 (ad-hoc)",
+        "codesign_fail": "codesign 簽章失敗{detail}",
+        "upd_checking": "正在檢查 GitHub Releases...",
+        "upd_check_fail": "檢查更新失敗：{err}",
+        "upd_latest": "已是最新版本 (v{ver})",
+        "upd_downloading": "正在下載 {tag} ({kind})...",
+        "upd_done": "已更新至 {tag} ({path})",
+        "upd_restarting": "正在更新至 {tag} — 即將重啟...",
+        "upd_no_asset": "版本 {tag} 中找不到 {plat} 建置檔",
+        "upd_unsupported": "{plat} 暫不支援自動更新",
+        "upd_fail": "更新失敗：{err}",
+        "upd_in_progress": "正在更新中...",
+        "ap_btn_on": "自動修補：開 ({desc})",
+        "ap_btn_off": "自動修補：關",
+        "ap_log_on": "已開啟自動修補 ({desc})",
+        "ap_log_off": "已關閉自動修補 ({desc})",
+        "ap_log_err": "自動修補錯誤：{desc}",
+        "ap_already_off": "已處於關閉狀態",
+        "ap_removed": "已移除：{items}",
+        "ap_no_targets": "找不到目標",
+        "ap_unsupported": "不支援目前系統",
+        "tui_menu": "選單",
+        "tui_mode": "模式：{mode}",
+        "tui_lang": "語言：{lang}",
+        "tui_quit": "退出 (q)",
+        "tui_found": "已找到目標：{n}",
+        "tui_saved": "已儲存：{host}:{port}",
+        "tui_footer": "↑/↓: 選擇   Enter/Space: 執行   r: 重新整理   q: 退出",
     },
 }
+
+
+def _tr(lang: str, key: str, **kwargs) -> str:
+    table = I18N.get(lang, I18N["ru"])
+    text = table.get(key, I18N["ru"].get(key, key))
+    return text.format(**kwargs) if kwargs else text
 
 
 def run_gui(args) -> int:
@@ -1826,8 +2070,8 @@ def run_gui(args) -> int:
 
     root = tk.Tk()
     root.title(f"{APP_NAME} v{APP_VERSION}")
-    root.geometry("880x660")
-    root.minsize(740, 540)
+    root.geometry("940x670")
+    root.minsize(780, 550)
 
     icon_png = _resource_path("assets/app.png")
     if icon_png:
@@ -1880,15 +2124,62 @@ def run_gui(args) -> int:
     status_var = tk.StringVar(value="")
     current_lang = saved.get("lang", "ru")
     current_theme = saved.get("theme", "dark")
-    log_history: list[str] = []
+    log_history: list[tuple[Optional[str], dict, Optional[str]]] = []
+    update_in_progress = False
+    ap_state = list(autopatch_status())
+    ui_refs: dict[str, object] = {}
 
     container: Optional[tk.Frame] = None
     autosave_job: Optional[str] = None
 
     def tr(key: str, **kwargs) -> str:
-        table = I18N.get(current_lang, I18N["ru"])
-        text = table.get(key, I18N["ru"].get(key, key))
-        return text.format(**kwargs) if kwargs else text
+        return _tr(current_lang, key, **kwargs)
+
+    def _compact_path(path_str: str, max_len: int = 58) -> str:
+        if len(path_str) <= max_len:
+            return path_str
+        sep = "\\" if "\\" in path_str else "/"
+        parts = path_str.split(sep)
+        if len(parts) >= 4:
+            head = parts[0] + sep + parts[1]
+            tail = sep.join(parts[-2:])
+            candidate = f"{head}{sep}...{sep}{tail}"
+            if len(candidate) <= max_len:
+                return candidate
+        keep = max(10, (max_len - 3) // 2)
+        return path_str[:keep] + "..." + path_str[-(max_len - keep - 3):]
+
+    def _format_log_entry(entry: tuple[Optional[str], dict, Optional[str]]) -> str:
+        key, kwargs, raw = entry
+        if key is not None:
+            return tr(key, **kwargs)
+        return raw or ""
+
+    def append_log_entry(key: Optional[str], raw: Optional[str] = None, **kwargs) -> None:
+        entry = (key, kwargs, raw)
+        log_history.append(entry)
+        msg = _format_log_entry(entry)
+        log_w = ui_refs.get("log")
+        if log_w is not None:
+            try:
+                if log_w.winfo_exists():
+                    log_w.configure(state="normal")
+                    log_w.insert("end", msg + "\n")
+                    log_w.see("end")
+                    log_w.configure(state="disabled")
+                    root.update_idletasks()
+            except Exception:
+                pass
+
+    def set_status_safe(text: str, fg_key: str) -> None:
+        status_var.set(text)
+        lbl = ui_refs.get("status_lbl")
+        if lbl is not None:
+            try:
+                if lbl.winfo_exists():
+                    lbl.configure(fg=THEMES[current_theme][fg_key])
+            except Exception:
+                pass
 
     def read_form() -> dict:
         host = host_var.get().strip()
@@ -2057,14 +2348,34 @@ def run_gui(args) -> int:
         make_btn(right_hdr, theme_lbl, toggle_theme).pack(side="right", padx=(6, 0))
 
         def do_self_update() -> None:
-            def worker() -> None:
-                def log_bg(msg: str) -> None:
-                    root.after(0, lambda m=msg: write(m))
+            nonlocal update_in_progress
+            if update_in_progress:
+                append_log_entry("upd_in_progress")
+                return
+            update_in_progress = True
+            lang_snapshot = current_lang
 
-                updated, should_exit, msg = self_update(on_status=log_bg)
-                root.after(0, lambda m=msg: write(m))
-                if updated and should_exit:
-                    root.after(150, root.destroy)
+            def worker() -> None:
+                nonlocal update_in_progress
+                def log_bg(msg: str) -> None:
+                    try:
+                        root.after(0, lambda m=msg: append_log_entry(None, raw=m))
+                    except Exception:
+                        pass
+
+                try:
+                    updated, should_exit, msg = self_update(on_status=log_bg, lang=lang_snapshot)
+                    try:
+                        root.after(0, lambda m=msg: append_log_entry(None, raw=m))
+                    except Exception:
+                        pass
+                    if updated and should_exit:
+                        try:
+                            root.after(150, root.destroy)
+                        except Exception:
+                            pass
+                finally:
+                    update_in_progress = False
 
             threading.Thread(target=worker, daemon=True).start()
 
@@ -2147,6 +2458,7 @@ def run_gui(args) -> int:
         row3.pack(fill="x", padx=12, pady=(0, 10))
         status_lbl = tk.Label(row3, textvariable=status_var, bg=CARD, fg=GREEN_TEXT, font=mono_small, anchor="w")
         status_lbl.pack(side="left", fill="x", expand=True)
+        ui_refs["status_lbl"] = status_lbl
 
         # --- Actions Bar ---
         btns = tk.Frame(container, bg=BG)
@@ -2173,14 +2485,13 @@ def run_gui(args) -> int:
             pady=6,
         )
         log.pack(fill="both", expand=True, padx=12, pady=(0, 10))
+        ui_refs["log"] = log
 
         def write(msg: str) -> None:
-            log_history.append(msg)
-            log.configure(state="normal")
-            log.insert("end", msg + "\n")
-            log.see("end")
-            log.configure(state="disabled")
-            root.update_idletasks()
+            append_log_entry(None, raw=msg)
+
+        def write_tr(key: str, **kwargs) -> None:
+            append_log_entry(key, **kwargs)
 
         def clear_log() -> None:
             log_history.clear()
@@ -2190,7 +2501,7 @@ def run_gui(args) -> int:
 
         if log_history:
             log.configure(state="normal")
-            log.insert("end", "\n".join(log_history) + "\n")
+            log.insert("end", "\n".join(_format_log_entry(e) for e in log_history) + "\n")
             log.see("end")
             log.configure(state="disabled")
 
@@ -2247,7 +2558,7 @@ def run_gui(args) -> int:
 
         def describe_proxy(settings: dict) -> tuple[Optional[str], str]:
             host, port, mode = settings["proxy_host"], settings["proxy_port"], settings["proxy_mode"]
-            proxy, why = resolve_proxy_settings(host, port, mode)
+            proxy, why = resolve_proxy_settings(host, port, mode, lang=current_lang)
             if proxy:
                 return proxy, f"{proxy} ({why})"
             return None, tr("direct", why=why)
@@ -2256,27 +2567,24 @@ def run_gui(args) -> int:
             try:
                 settings = settings or read_form()
             except ValueError as e:
-                status_var.set(tr("err_settings", err=e))
-                status_lbl.configure(fg=RED_TEXT)
+                set_status_safe(tr("err_settings", err=e), "RED_TEXT")
                 return
             if sync_auto:
                 settings = _sync_detected_proxy(settings)
             proxy, text = describe_proxy(settings)
-            status_var.set(tr("now", text=text))
-            status_lbl.configure(fg=GREEN_TEXT if proxy else AMBER_TEXT)
+            set_status_safe(tr("now", text=text), "GREEN_TEXT" if proxy else "AMBER_TEXT")
 
         def save_from_form(show_log: bool = True) -> Optional[dict]:
             try:
                 settings = read_form()
                 path = save_settings(settings)
             except Exception as e:
-                status_var.set(tr("err_generic", err=e))
-                status_lbl.configure(fg=RED_TEXT)
-                write(tr("log_not_saved", err=e))
+                set_status_safe(tr("err_generic", err=e), "RED_TEXT")
+                write_tr("log_not_saved", err=e)
                 return None
             update_status(settings)
             if show_log:
-                write(tr("log_saved", path=path))
+                write_tr("log_saved", path=path)
             return settings
 
         def check_port() -> None:
@@ -2285,30 +2593,25 @@ def run_gui(args) -> int:
                 settings = _sync_detected_proxy(settings)
                 save_settings(settings)
             except ValueError as e:
-                status_var.set(tr("err_settings", err=e))
-                status_lbl.configure(fg=RED_TEXT)
+                set_status_safe(tr("err_settings", err=e), "RED_TEXT")
                 return
             host, port = settings["proxy_host"], settings["proxy_port"]
             url = build_proxy_url(host, port)
-            status_var.set(tr("port_checking", url=url))
-            status_lbl.configure(fg=MUTED)
+            set_status_safe(tr("port_checking", url=url), "MUTED")
 
             def worker() -> None:
                 port_ok, ms, err = measure_proxy_ping_ms(url)
 
                 def finish() -> None:
                     if not port_ok:
-                        status_var.set(tr("port_closed", host=host, port=port))
-                        status_lbl.configure(fg=AMBER_TEXT)
-                        write(tr("log_port_closed", host=host, port=port))
+                        set_status_safe(tr("port_closed", host=host, port=port), "AMBER_TEXT")
+                        append_log_entry("log_port_closed", host=host, port=port)
                     elif ms is not None:
-                        status_var.set(tr("port_open", url=url, ms=ms))
-                        status_lbl.configure(fg=GREEN_TEXT)
-                        write(tr("log_port_open", url=url, ms=ms))
+                        set_status_safe(tr("port_open", url=url, ms=ms), "GREEN_TEXT")
+                        append_log_entry("log_port_open", url=url, ms=ms)
                     else:
-                        status_var.set(tr("port_no_vpn", url=url))
-                        status_lbl.configure(fg=AMBER_TEXT)
-                        write(tr("log_port_no_vpn", url=url, err=err or "timeout"))
+                        set_status_safe(tr("port_no_vpn", url=url), "AMBER_TEXT")
+                        append_log_entry("log_port_no_vpn", url=url, err=err or "timeout")
 
                 try:
                     root.after(0, finish)
@@ -2408,7 +2711,7 @@ def run_gui(args) -> int:
                     counts = ""
                     if st in ("patched", "unpatched", "mixed"):
                         counts = f"  [in={info['from']}, ex={info['to']}]"
-                    add_target_row(client_lbl, badge_txt, badge_bg, badge_fg, f"{t.path}{counts}")
+                    add_target_row(client_lbl, badge_txt, badge_bg, badge_fg, f"{_compact_path(str(t.path))}{counts}")
 
             exe = find_desktop_exe(args.antigravity_dir)
             if exe:
@@ -2418,7 +2721,7 @@ def run_gui(args) -> int:
                     d_txt, d_bg, d_fg = tr("st_need_patch"), AMBER_BG, AMBER_TEXT
                 else:
                     d_txt, d_bg, d_fg = tr("st_found"), BLUE_BG, BLUE_TEXT
-                add_target_row("DESKTOP APP", d_txt, d_bg, d_fg, str(exe), dim=True)
+                add_target_row("DESKTOP APP", d_txt, d_bg, d_fg, _compact_path(str(exe), 68), dim=True)
 
             if agy_states and all(st == "patched" for st in agy_states):
                 ext_txt, ext_bg, ext_fg = tr("st_patched"), GREEN_BG, GREEN_TEXT
@@ -2435,72 +2738,100 @@ def run_gui(args) -> int:
         def refresh() -> None:
             nonlocal targets
             targets = discover_targets(args.antigravity_dir, args.language_server, args.agy)
+            ap_state[:] = list(autopatch_status())
             render_targets()
             update_status(sync_auto=True)
-            write(tr("log_refreshed", n=len(targets)))
+            write_tr("log_refreshed", n=len(targets))
 
         def do_patch() -> None:
-            write(tr("log_patch_hdr"))
+            write_tr("log_patch_hdr")
             if not targets:
-                write(tr("log_no_targets"))
+                write_tr("log_no_targets")
                 return
             for t in targets:
                 try:
-                    _, msg = patch_target(t, undo=False)
+                    _, msg = patch_target(t, undo=False, lang=current_lang)
                     write(f"{t.label}: {msg}")
                 except Exception as e:
-                    write(tr("log_err", label=t.label, err=e))
+                    write_tr("log_err", label=t.label, err=e)
             render_targets()
 
         def do_unpatch() -> None:
-            write(tr("log_unpatch_hdr"))
+            write_tr("log_unpatch_hdr")
             if not targets:
-                write(tr("log_no_targets"))
+                write_tr("log_no_targets")
                 return
             for t in targets:
                 try:
-                    _, msg = patch_target(t, undo=True)
+                    _, msg = patch_target(t, undo=True, lang=current_lang)
                     write(f"{t.label}: {msg}")
                 except Exception as e:
-                    write(tr("log_err", label=t.label, err=e))
+                    write_tr("log_err", label=t.label, err=e)
             render_targets()
+
+        def do_toggle_autopatch() -> None:
+            ap_on, _ = autopatch_status()
+            if ap_on:
+                _, desc = autopatch_disable(lang=current_lang)
+                write_tr("ap_log_off", desc=desc)
+            else:
+                if targets:
+                    for t in targets:
+                        try:
+                            patch_target(t, undo=False, lang=current_lang)
+                        except Exception:
+                            pass
+                ok, desc = autopatch_enable(targets, lang=current_lang)
+                write_tr("ap_log_on" if ok else "ap_log_err", desc=desc)
+            ap_state[:] = list(autopatch_status())
+            build_ui(is_initial=False)
 
         def do_launch() -> None:
             exe = find_desktop_exe(args.antigravity_dir)
             if not exe:
-                write(tr("log_ag_missing"))
+                write_tr("log_ag_missing")
                 return
             ls_targets = [t for t in targets if t.kind == "language_server"]
             if not ls_targets:
-                write(tr("log_ls_missing"))
+                write_tr("log_ls_missing")
                 return
             settings = save_from_form(show_log=False)
             if settings is None:
                 return
-            write(tr("log_launch_hdr"))
+            write_tr("log_launch_hdr")
             for t in ls_targets:
                 try:
-                    _, msg = patch_target(t, undo=False)
+                    _, msg = patch_target(t, undo=False, lang=current_lang)
                     write(f"{t.label}: {msg}")
                 except Exception as e:
-                    write(tr("log_err", label=t.label, err=e))
+                    write_tr("log_err", label=t.label, err=e)
                     render_targets()
                     return
             render_targets()
-            proxy, why = describe_proxy(settings)
+            proxy, desc = describe_proxy(settings)
             env = make_env(proxy)
             try:
                 subprocess.Popen([str(exe)], env=env, cwd=str(exe.parent))
-                write(tr("log_launched", exe=exe))
-                p_desc = f"{proxy} ({why})" if proxy else tr("log_proxy_direct")
-                write(tr("log_proxy", proxy=p_desc))
+                write_tr("log_launched", exe=exe)
+                p_desc = desc if proxy else tr("log_proxy_direct")
+                write_tr("log_proxy", proxy=p_desc)
             except Exception as e:
-                write(tr("log_launch_err", err=e))
+                write_tr("log_launch_err", err=e)
 
         make_btn(btns, tr("btn_launch"), do_launch, bg=GREEN, hover=GREEN_HOVER, fg="#ffffff", bold=True).pack(side="left", padx=(0, 8))
         make_btn(btns, tr("btn_patch"), do_patch, bg=ACCENT, hover=ACCENT_HOVER, fg="#ffffff").pack(side="left", padx=(0, 8))
         make_btn(btns, tr("btn_unpatch"), do_unpatch, fg=RED_TEXT).pack(side="left", padx=(0, 8))
         make_btn(btns, tr("btn_refresh"), refresh).pack(side="left", padx=(0, 8))
+        ap_is_on, ap_desc = ap_state[0], ap_state[1]
+        ap_btn_text = tr("ap_btn_on", desc=ap_desc) if ap_is_on else tr("ap_btn_off")
+        make_btn(
+            btns,
+            ap_btn_text,
+            do_toggle_autopatch,
+            bg=GREEN_BG if ap_is_on else BTN_BG,
+            hover=GREEN if ap_is_on else BTN_HOVER,
+            fg=GREEN_TEXT if ap_is_on else FG,
+        ).pack(side="left", padx=(0, 8))
         make_btn(btns, tr("btn_check"), check_port).pack(side="right")
         make_btn(btns, tr("btn_save"), lambda: save_from_form(True)).pack(side="right", padx=(0, 8))
 
@@ -2612,17 +2943,17 @@ def run_tui(args) -> int:
             nonlocal targets, target_infos, cached_proxy, cached_autopatch
             targets = discover_targets(args.antigravity_dir, args.language_server, args.agy)
             target_infos = [inspect_binary(t.resolved) for t in targets]
-            cached_proxy = resolve_proxy_settings(state["host"], state["port"], state["mode"])
+            cached_proxy = resolve_proxy_settings(state["host"], state["port"], state["mode"], lang=state["lang"])
             cached_autopatch = autopatch_status()
             if log_it:
-                add_log(f"Обновлено: найдено целей — {len(targets)}")
+                add_log(tr("log_refreshed", n=len(targets)))
 
         def refresh_proxy_cache() -> None:
             nonlocal cached_proxy
-            cached_proxy = resolve_proxy_settings(state["host"], state["port"], state["mode"])
+            cached_proxy = resolve_proxy_settings(state["host"], state["port"], state["mode"], lang=state["lang"])
 
         refresh_cache(log_it=False)
-        add_log(f"Найдено целей: {len(targets)}")
+        add_log(tr("tui_found", n=len(targets)))
 
         selected = 0
         modes = ("auto", "on", "off")
@@ -2670,10 +3001,10 @@ def run_tui(args) -> int:
                 return
             for t in targets_now:
                 try:
-                    _, msg = patch_target(t, undo=undo)
+                    _, msg = patch_target(t, undo=undo, lang=state["lang"])
                     add_log(f"{t.label}: {msg}")
                 except Exception as e:
-                    add_log(f"{t.label}: {tr('st_error')}: {e}")
+                    add_log(tr("log_err", label=t.label, err=e))
             refresh_cache(log_it=False)
 
         def do_check_port() -> None:
@@ -2743,7 +3074,7 @@ def run_tui(args) -> int:
 
             # Actions menu
             ap_on, ap_desc = cached_autopatch
-            ap_label = f"Auto-patch: ON ({ap_desc})" if ap_on else "Auto-patch: OFF"
+            ap_label = tr("ap_btn_on", desc=ap_desc) if ap_on else tr("ap_btn_off")
             actions = [
                 ("patch", tr("btn_patch")),
                 ("unpatch", tr("btn_unpatch")),
@@ -2751,12 +3082,13 @@ def run_tui(args) -> int:
                 ("check", tr("btn_check")),
                 ("refresh", tr("btn_refresh")),
                 ("update_app", tr("btn_update_app")),
-                ("mode", f"Mode: {mode_label(state['mode'])}"),
+                ("mode", tr("tui_mode", mode=mode_label(state["mode"]))),
                 ("edit_proxy", f"{tr('host')} {state['host']} / {tr('port')} {state['port']}"),
-                ("lang", f"Language: {LANG_LABELS.get(state['lang'], state['lang'])}"),
-                ("quit", "Quit (q)"),
+                ("lang", tr("tui_lang", lang=LANG_LABELS.get(state["lang"], state["lang"]))),
+                ("quit", tr("tui_quit")),
             ]
-            safe_add(y, 2, "── MENU " + "─" * max(0, box_w - 10), C_DIM)
+            menu_hdr = tr("tui_menu")
+            safe_add(y, 2, f"── {menu_hdr} " + "─" * max(0, box_w - len(menu_hdr) - 6), C_DIM)
             y += 1
             for idx, (_, label) in enumerate(actions):
                 if y >= h - 4:
@@ -2778,8 +3110,7 @@ def run_tui(args) -> int:
                     y += 1
 
             # Footer
-            footer = "↑/↓: select   Enter/Space: run   r: refresh   q: quit"
-            safe_add(h - 1, 2, footer, C_ACCENT)
+            safe_add(h - 1, 2, tr("tui_footer"), C_ACCENT)
             stdscr.refresh()
             return actions
 
@@ -2809,12 +3140,12 @@ def run_tui(args) -> int:
                 elif act == "autopatch":
                     ap_on, _ = cached_autopatch
                     if ap_on:
-                        _, msg = autopatch_disable()
-                        add_log(f"Auto-patch OFF ({msg})")
+                        _, msg = autopatch_disable(lang=state["lang"])
+                        add_log(tr("ap_log_off", desc=msg))
                     else:
                         do_patch(False)
-                        ok, msg = autopatch_enable(targets)
-                        add_log(f"Auto-patch {'ON' if ok else 'ERR'} ({msg})")
+                        ok, msg = autopatch_enable(targets, lang=state["lang"])
+                        add_log(tr("ap_log_on" if ok else "ap_log_err", desc=msg))
                     cached_autopatch = autopatch_status()
                 elif act == "check":
                     do_check_port()
@@ -2825,7 +3156,7 @@ def run_tui(args) -> int:
                     def _on_st(m: str) -> None:
                         add_log(m)
                         render()
-                    updated, should_restart, msg = self_update(on_status=_on_st)
+                    updated, should_restart, msg = self_update(on_status=_on_st, lang=state["lang"])
                     add_log(msg)
                     if updated and should_restart:
                         restart_after_update = True
@@ -2835,7 +3166,7 @@ def run_tui(args) -> int:
                     state["mode"] = modes[(idx + 1) % len(modes)]
                     save_cur()
                     refresh_proxy_cache()
-                    add_log(f"Mode: {state['mode']}")
+                    add_log(tr("tui_mode", mode=mode_label(state["mode"])))
                 elif act == "edit_proxy":
                     nh = prompt_input(tr("host").rstrip(":"), state["host"])
                     if nh:
@@ -2845,11 +3176,12 @@ def run_tui(args) -> int:
                         state["port"] = int(np)
                     save_cur()
                     refresh_proxy_cache()
-                    add_log(f"Saved: {state['host']}:{state['port']}")
+                    add_log(tr("tui_saved", host=state["host"], port=state["port"]))
                 elif act == "lang":
                     idx = SUPPORTED_LANGS.index(state["lang"]) if state["lang"] in SUPPORTED_LANGS else 0
                     state["lang"] = SUPPORTED_LANGS[(idx + 1) % len(SUPPORTED_LANGS)]
                     save_cur()
+                    refresh_proxy_cache()
                 elif act == "quit":
                     return 0
 
@@ -3004,9 +3336,11 @@ def main(argv: Optional[list[str]] = None) -> int:
         return 0
 
     if args.command == "update":
-        updated, _, msg = self_update(on_status=lambda m: print(m))
+        cli_lang = load_settings().get("lang", "ru")
+        updated, _, msg = self_update(on_status=lambda m: print(m), lang=cli_lang)
         print(msg)
-        return 0 if (updated or "up to date" in msg.lower()) else 1
+        is_latest = msg == _tr(cli_lang, "upd_latest", ver=APP_VERSION)
+        return 0 if (updated or is_latest) else 1
 
     if args.command == "run":
         kind, extra = parse_run(args.rest)

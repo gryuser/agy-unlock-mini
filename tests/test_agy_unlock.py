@@ -155,10 +155,36 @@ class TestSmokeCli(unittest.TestCase):
         args = agy_unlock.build_parser().parse_args(["update"])
         self.assertEqual(args.command, "update")
         with mock.patch.object(agy_unlock, "fetch_latest_release", return_value=(f"v{agy_unlock.APP_VERSION}", [], None)):
-            updated, restart, msg = agy_unlock.self_update()
+            updated, restart, msg = agy_unlock.self_update(lang="en")
             self.assertFalse(updated)
             self.assertFalse(restart)
             self.assertIn("up to date", msg.lower())
+
+    def test_i18n_completeness_and_no_russian_leak_on_en(self) -> None:
+        import re
+        ru_keys = set(agy_unlock.I18N["ru"].keys())
+        for lang in agy_unlock.SUPPORTED_LANGS:
+            self.assertEqual(set(agy_unlock.I18N[lang].keys()), ru_keys, f"Key mismatch in {lang}")
+
+        with mock.patch.object(agy_unlock, "is_port_open", return_value=False), \
+             mock.patch.object(agy_unlock, "detect_env_proxy", return_value=None), \
+             mock.patch.object(agy_unlock, "detect_system_proxy", return_value=None):
+            for mode in ("auto", "on", "off"):
+                _, why = agy_unlock.resolve_proxy_settings("127.0.0.1", 8000, mode, lang="en")
+                self.assertIsNone(re.search(r"[А-Яа-яЁё]", why), f"Cyrillic leaked in en ({mode}): {why}")
+
+    def test_make_env_strips_pyinstaller_vars(self) -> None:
+        with mock.patch.dict(os.environ, {
+            "_MEIPASS2": "/tmp/_MEI123",
+            "_PYI_APPLICATION_HOME_DIR": "/tmp/_MEI123",
+            "TCL_LIBRARY": "/tmp/_MEI123/_tcl",
+            "TK_LIBRARY": "/tmp/_MEI123/_tk",
+        }):
+            env = agy_unlock.make_env(None)
+            self.assertNotIn("_MEIPASS2", env)
+            self.assertNotIn("_PYI_APPLICATION_HOME_DIR", env)
+            self.assertNotIn("TCL_LIBRARY", env)
+            self.assertNotIn("TK_LIBRARY", env)
 
 
 if __name__ == "__main__":
