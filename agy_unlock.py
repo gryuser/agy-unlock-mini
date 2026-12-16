@@ -1351,7 +1351,7 @@ def self_update(on_status=None) -> tuple[bool, bool, str]:
             )
             clean_env = {
                 k: v for k, v in os.environ.items()
-                if not k.startswith("_MEI") and k not in ("TCL_LIBRARY", "TK_LIBRARY")
+                if not k.startswith(("_MEI", "_PYI")) and k not in ("TCL_LIBRARY", "TK_LIBRARY")
             }
             flags = (
                 getattr(subprocess, "CREATE_NO_WINDOW", 0)
