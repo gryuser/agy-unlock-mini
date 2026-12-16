@@ -42,6 +42,13 @@
 curl -fsSL https://raw.githubusercontent.com/gryuser/agy-unlock-mini/main/install.sh | sh
 ```
 
+打开终端交互界面 (TUI)：
+
+```bash
+agy-unlock
+```
+*（若 `~/.local/bin` 不在 `PATH` 中，请运行 `~/.local/bin/agy-unlock`；按键：`↑`/`↓` 选择，`Enter`/`Space` 执行，`r` 刷新，`q` 退出）*
+
 一键安装并立即打补丁：
 
 ```bash
@@ -53,8 +60,6 @@ curl -fsSL https://raw.githubusercontent.com/gryuser/agy-unlock-mini/main/instal
 ```powershell
 irm https://raw.githubusercontent.com/gryuser/agy-unlock-mini/main/install.ps1 | iex
 ```
-
-安装完成后，Linux / macOS 可直接使用 `~/.local/bin/agy-unlock`。无参数运行（或 `agy-unlock tui`）会打开**终端交互界面 (TUI)**（`↑`/`↓` 选择，`Enter`/`Space` 执行，`r` 刷新，`q` 退出），也支持直接调用 CLI 命令（`status`、`patch`、`unpatch`、`run cli -- ...`）。
 
 ---
 

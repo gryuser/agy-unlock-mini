@@ -48,5 +48,6 @@ if [ "$#" -gt 0 ]; then
 else
   "$BIN_PATH" status
   echo ""
-  echo "Next: $BIN_PATH patch"
+  echo "Open TUI:   $BIN_PATH"
+  echo "Quick patch: $BIN_PATH patch"
 fi

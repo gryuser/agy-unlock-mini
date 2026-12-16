@@ -42,7 +42,14 @@ For SSH servers or quick terminal setup. The command automatically downloads the
 curl -fsSL https://raw.githubusercontent.com/gryuser/agy-unlock-mini/main/install.sh | sh
 ```
 
-Install and patch immediately in one command:
+Open the interactive terminal UI (TUI):
+
+```bash
+agy-unlock
+```
+*(if `~/.local/bin` is not in `PATH`, run `~/.local/bin/agy-unlock`; controls: `↑`/`↓` select, `Enter`/`Space` run, `r` refresh, `q` quit)*
+
+Install and patch immediately in one command (without TUI):
 
 ```bash
 curl -fsSL https://raw.githubusercontent.com/gryuser/agy-unlock-mini/main/install.sh | sh -s -- patch
@@ -53,8 +60,6 @@ curl -fsSL https://raw.githubusercontent.com/gryuser/agy-unlock-mini/main/instal
 ```powershell
 irm https://raw.githubusercontent.com/gryuser/agy-unlock-mini/main/install.ps1 | iex
 ```
-
-After installation on Linux / macOS, the tool is available at `~/.local/bin/agy-unlock`. Running without arguments (or `agy-unlock tui`) opens the **interactive terminal UI (TUI)** (`↑`/`↓` select, `Enter`/`Space` run, `r` refresh, `q` quit). Direct CLI commands (`status`, `patch`, `unpatch`, `run cli -- ...`) are also available.
 
 ---
 

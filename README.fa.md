@@ -48,6 +48,18 @@ curl -fsSL https://raw.githubusercontent.com/gryuser/agy-unlock-mini/main/instal
 
 <div dir="rtl">
 
+باز کردن رابط تعاملی ترمینال (TUI) با کلیدهای جهت‌نما:
+
+</div>
+
+```bash
+agy-unlock
+```
+
+<div dir="rtl">
+
+*(اگر `~/.local/bin` در `PATH` نیست، از `~/.local/bin/agy-unlock` استفاده کنید؛ کلیدها: `↑`/`↓` انتخاب، `Enter`/`Space` اجرا، `r` بروزرسانی، `q` خروج)*
+
 نصب و پچ فوری در یک دستور:
 
 </div>
@@ -67,8 +79,6 @@ irm https://raw.githubusercontent.com/gryuser/agy-unlock-mini/main/install.ps1 |
 ```
 
 <div dir="rtl">
-
-پس از نصب در لینوکس / مک‌اواس، ابزار در مسیر `~/.local/bin/agy-unlock` در دسترس است. اجرای بدون آرگومان (یا `agy-unlock tui`) **رابط تعاملی ترمینال (TUI)** را باز می‌کند (`↑`/`↓` انتخاب، `Enter`/`Space` اجرا، `r` بروزرسانی، `q` خروج). دستورات مستقیم CLI (`status`, `patch`, `unpatch`, `run cli -- ...`) نیز در دسترس هستند.
 
 ---
 

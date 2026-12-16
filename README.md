@@ -42,7 +42,14 @@
 curl -fsSL https://raw.githubusercontent.com/gryuser/agy-unlock-mini/main/install.sh | sh
 ```
 
-Установить и сразу пропатчить одной командой:
+Открыть интерактивное меню (TUI) в терминале со стрелками:
+
+```bash
+agy-unlock
+```
+*(если `~/.local/bin` ещё не в `PATH`, используй `~/.local/bin/agy-unlock`; управление: `↑`/`↓` — выбор, `Enter`/`Пробел` — действие, `r` — обновить, `q` — выход)*
+
+Установить и сразу пропатчить одной командой (без TUI):
 
 ```bash
 curl -fsSL https://raw.githubusercontent.com/gryuser/agy-unlock-mini/main/install.sh | sh -s -- patch
@@ -53,8 +60,6 @@ curl -fsSL https://raw.githubusercontent.com/gryuser/agy-unlock-mini/main/instal
 ```powershell
 irm https://raw.githubusercontent.com/gryuser/agy-unlock-mini/main/install.ps1 | iex
 ```
-
-После установки на Linux / macOS утилита доступна в `~/.local/bin/agy-unlock`. Запуск без аргументов (или `agy-unlock tui`) открывает **интерактивный терминальный интерфейс (TUI)** со стрелками (`↑`/`↓` — выбор, `Enter`/`Пробел` — действие, `r` — обновить, `q` — выход). Также доступны CLI-команды (`status`, `patch`, `unpatch`, `run cli -- ...`).
 
 ---
 
