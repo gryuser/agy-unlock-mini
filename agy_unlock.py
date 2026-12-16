@@ -20,16 +20,18 @@ import mmap
 import os
 import shutil
 import socket
+import ssl
 import subprocess
 import sys
 import tempfile
+import threading
 import time
 from dataclasses import dataclass
 from pathlib import Path
 from typing import Optional
 
 APP_NAME = "Agy Unlock"
-APP_VERSION = "1.2.2"
+APP_VERSION = "1.2.3"
 FIELD_FROM = b"ineligible"
 FIELD_TO = b"inexigible"
 DEFAULT_PROXY_HOST = "127.0.0.1"
@@ -204,6 +206,84 @@ def measure_port_ms(host: str, port: int, timeout: float = 0.35) -> Optional[int
 
 def is_port_open(host: str, port: int, timeout: float = 0.35) -> bool:
     return measure_port_ms(host, port, timeout=timeout) is not None
+
+
+def _socks5_connect(sock: socket.socket, dest_host: str, dest_port: int) -> None:
+    sock.sendall(b"\x05\x01\x00")
+    greeting = sock.recv(2)
+    if len(greeting) < 2 or greeting[0] != 5 or greeting[1] != 0:
+        raise OSError("SOCKS5 handshake rejected")
+    host_bytes = dest_host.encode("ascii")
+    req = b"\x05\x01\x00\x03" + bytes([len(host_bytes)]) + host_bytes + dest_port.to_bytes(2, "big")
+    sock.sendall(req)
+    head = sock.recv(4)
+    if len(head) < 4 or head[1] != 0:
+        raise OSError("SOCKS5 connect failed")
+    atyp = head[3]
+    if atyp == 1:
+        sock.recv(6)
+    elif atyp == 3:
+        ln = sock.recv(1)
+        if ln:
+            sock.recv(ln[0] + 2)
+    elif atyp == 4:
+        sock.recv(18)
+
+
+def _http_connect(sock: socket.socket, dest_host: str, dest_port: int) -> None:
+    req = f"CONNECT {dest_host}:{dest_port} HTTP/1.1\r\nHost: {dest_host}:{dest_port}\r\n\r\n".encode("ascii")
+    sock.sendall(req)
+    buf = b""
+    while b"\r\n\r\n" not in buf:
+        chunk = sock.recv(1024)
+        if not chunk:
+            raise OSError("HTTP CONNECT closed")
+        buf += chunk
+        if len(buf) > 16384:
+            raise OSError("HTTP CONNECT header too large")
+    status_line = buf.split(b"\r\n", 1)[0]
+    if b" 200 " not in status_line and not status_line.endswith(b" 200"):
+        raise OSError(status_line.decode("latin1", errors="replace"))
+
+
+def measure_proxy_ping_ms(
+    proxy_url: str,
+    probe_host: str = "www.gstatic.com",
+    probe_port: int = 443,
+    timeout: float = 4.0,
+) -> tuple[bool, Optional[int], Optional[str]]:
+    """Проверяет локальный порт прокси и замеряет реальный 1-RTT пинг через VPN/прокси до Google."""
+    try:
+        proxy_host, proxy_port = proxy_host_port(proxy_url, DEFAULT_PROXY_PORT)
+        sock = socket.create_connection((proxy_host, proxy_port), timeout=timeout)
+    except (OSError, ValueError):
+        return False, None, None
+
+    try:
+        sock.settimeout(timeout)
+        is_socks = proxy_url.lower().startswith("socks")
+        if is_socks:
+            _socks5_connect(sock, probe_host, probe_port)
+        else:
+            _http_connect(sock, probe_host, probe_port)
+        ctx = ssl.create_default_context()
+        with ctx.wrap_socket(sock, server_hostname=probe_host) as tls:
+            t0 = time.perf_counter()
+            tls.sendall(
+                f"GET /generate_204 HTTP/1.1\r\nHost: {probe_host}\r\nConnection: close\r\n\r\n".encode("ascii")
+            )
+            resp = tls.recv(128)
+            if not resp:
+                return True, None, "empty response"
+            ping_ms = max(1, round((time.perf_counter() - t0) * 1000))
+            return True, ping_ms, None
+    except Exception as e:
+        return True, None, str(e)
+    finally:
+        try:
+            sock.close()
+        except OSError:
+            pass
 
 
 PROXY_ENV_KEYS = (
@@ -968,9 +1048,12 @@ I18N: dict[str, dict[str, str]] = {
         "err_generic": "Ошибка: {err}",
         "err_host_empty": "Хост прокси не может быть пустым",
         "err_port_range": "Порт должен быть числом 1..65535",
+        "port_checking": "Проверка пинга: {url}...",
         "port_open": "Порт открыт: {url} ({ms} мс)",
+        "port_no_vpn": "Порт открыт, но нет ответа через прокси: {url}",
         "port_closed": "Порт закрыт: {host}:{port}",
-        "log_port_open": "Проверка порта: {url} — открыт ({ms} мс)",
+        "log_port_open": "Проверка порта: {url} — пинг {ms} мс",
+        "log_port_no_vpn": "Проверка порта: {url} — порт открыт, но прокси не отвечает ({err})",
         "log_port_closed": "Проверка порта: {host}:{port} — закрыт",
         "log_saved": "Настройки сохранены: {path}",
         "log_not_saved": "Настройки не сохранены: {err}",
@@ -1026,9 +1109,12 @@ I18N: dict[str, dict[str, str]] = {
         "err_generic": "Error: {err}",
         "err_host_empty": "Proxy host cannot be empty",
         "err_port_range": "Port must be 1..65535",
+        "port_checking": "Checking ping: {url}...",
         "port_open": "Port open: {url} ({ms} ms)",
+        "port_no_vpn": "Port open, but no upstream response: {url}",
         "port_closed": "Port closed: {host}:{port}",
-        "log_port_open": "Port check: {url} — open ({ms} ms)",
+        "log_port_open": "Port check: {url} — ping {ms} ms",
+        "log_port_no_vpn": "Port check: {url} — port open, proxy did not respond ({err})",
         "log_port_closed": "Port check: {host}:{port} — closed",
         "log_saved": "Settings saved: {path}",
         "log_not_saved": "Settings not saved: {err}",
@@ -1084,9 +1170,12 @@ I18N: dict[str, dict[str, str]] = {
         "err_generic": "خطا: {err}",
         "err_host_empty": "میزبان پروکسی نمی‌تواند خالی باشد",
         "err_port_range": "پورت باید عددی بین 1 تا 65535 باشد",
+        "port_checking": "در حال بررسی پینگ: {url}...",
         "port_open": "پورت باز است: {url} ({ms} ms)",
+        "port_no_vpn": "پورت باز است، اما پروکسی پاسخ نمی‌دهد: {url}",
         "port_closed": "پورت بسته است: {host}:{port}",
-        "log_port_open": "بررسی پورت: {url} — باز ({ms} ms)",
+        "log_port_open": "بررسی پورت: {url} — پینگ {ms} ms",
+        "log_port_no_vpn": "بررسی پورت: {url} — پورت باز است اما پروکسی پاسخ نداد ({err})",
         "log_port_closed": "بررسی پورت: {host}:{port} — بسته",
         "log_saved": "تنظیمات ذخیره شد: {path}",
         "log_not_saved": "تنظیمات ذخیره نشد: {err}",
@@ -1142,9 +1231,12 @@ I18N: dict[str, dict[str, str]] = {
         "err_generic": "错误: {err}",
         "err_host_empty": "代理主机不能为空",
         "err_port_range": "端口必须是 1..65535 的数字",
+        "port_checking": "正在检测延迟: {url}...",
         "port_open": "端口已开启: {url} ({ms} ms)",
+        "port_no_vpn": "端口已开启，但代理无响应: {url}",
         "port_closed": "端口未开启: {host}:{port}",
-        "log_port_open": "端口检测: {url} — 已开启 ({ms} ms)",
+        "log_port_open": "端口检测: {url} — 延迟 {ms} ms",
+        "log_port_no_vpn": "端口检测: {url} — 端口已开启，但代理无响应 ({err})",
         "log_port_closed": "端口检测: {host}:{port} — 未开启",
         "log_saved": "设置已保存: {path}",
         "log_not_saved": "设置未保存: {err}",
@@ -1200,9 +1292,12 @@ I18N: dict[str, dict[str, str]] = {
         "err_generic": "錯誤: {err}",
         "err_host_empty": "代理主機不能為空",
         "err_port_range": "連接埠必須為 1..65535 的數字",
+        "port_checking": "正在偵測延遲: {url}...",
         "port_open": "連接埠已開啟: {url} ({ms} ms)",
+        "port_no_vpn": "連接埠已開啟，但代理無回應: {url}",
         "port_closed": "連接埠已關閉: {host}:{port}",
-        "log_port_open": "連接埠檢查: {url} — 已開啟 ({ms} ms)",
+        "log_port_open": "連接埠檢查: {url} — 延遲 {ms} ms",
+        "log_port_no_vpn": "連接埠檢查: {url} — 連接埠已開啟，但代理無回應 ({err})",
         "log_port_closed": "連接埠檢查: {host}:{port} — 已關閉",
         "log_saved": "設定已儲存: {path}",
         "log_not_saved": "設定未儲存: {err}",
@@ -1648,16 +1743,33 @@ def run_gui(args) -> int:
                 status_lbl.configure(fg=RED_TEXT)
                 return
             host, port = settings["proxy_host"], settings["proxy_port"]
-            ms = measure_port_ms(host, port)
-            if ms is not None:
-                url = build_proxy_url(host, port)
-                status_var.set(tr("port_open", url=url, ms=ms))
-                status_lbl.configure(fg=GREEN_TEXT)
-                write(tr("log_port_open", url=url, ms=ms))
-            else:
-                status_var.set(tr("port_closed", host=host, port=port))
-                status_lbl.configure(fg=AMBER_TEXT)
-                write(tr("log_port_closed", host=host, port=port))
+            url = build_proxy_url(host, port)
+            status_var.set(tr("port_checking", url=url))
+            status_lbl.configure(fg=MUTED)
+
+            def worker() -> None:
+                port_ok, ms, err = measure_proxy_ping_ms(url)
+
+                def finish() -> None:
+                    if not port_ok:
+                        status_var.set(tr("port_closed", host=host, port=port))
+                        status_lbl.configure(fg=AMBER_TEXT)
+                        write(tr("log_port_closed", host=host, port=port))
+                    elif ms is not None:
+                        status_var.set(tr("port_open", url=url, ms=ms))
+                        status_lbl.configure(fg=GREEN_TEXT)
+                        write(tr("log_port_open", url=url, ms=ms))
+                    else:
+                        status_var.set(tr("port_no_vpn", url=url))
+                        status_lbl.configure(fg=AMBER_TEXT)
+                        write(tr("log_port_no_vpn", url=url, err=err or "timeout"))
+
+                try:
+                    root.after(0, finish)
+                except Exception:
+                    pass
+
+            threading.Thread(target=worker, daemon=True).start()
 
         def _run_autosave(sync_auto: bool = False) -> None:
             nonlocal autosave_job
