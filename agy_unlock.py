@@ -31,7 +31,7 @@ from pathlib import Path
 from typing import Optional
 
 APP_NAME = "Agy Unlock"
-APP_VERSION = "1.3.4"
+APP_VERSION = "1.3.5"
 GITHUB_REPO = "gryuser/agy-unlock-mini"
 FIELD_FROM = b"ineligible"
 FIELD_TO = b"inexigible"
@@ -1959,6 +1959,22 @@ def run_gui(args) -> int:
         CLIENT_FG = pal["CLIENT_FG"]
 
         root.configure(bg=BG)
+        if sys.platform == "win32":
+            try:
+                import ctypes
+                root.update_idletasks()
+                hwnd = ctypes.windll.user32.GetParent(root.winfo_id()) or root.winfo_id()
+                dark_val = ctypes.c_int(1 if current_theme == "dark" else 0)
+                dwm = ctypes.windll.dwmapi
+                if dwm.DwmSetWindowAttribute(hwnd, 20, ctypes.byref(dark_val), ctypes.sizeof(dark_val)) != 0:
+                    dwm.DwmSetWindowAttribute(hwnd, 19, ctypes.byref(dark_val), ctypes.sizeof(dark_val))
+                hx = BG.lstrip("#")
+                if len(hx) == 6:
+                    r, g, b = int(hx[0:2], 16), int(hx[2:4], 16), int(hx[4:6], 16)
+                    cap = ctypes.c_int((b << 16) | (g << 8) | r)
+                    dwm.DwmSetWindowAttribute(hwnd, 35, ctypes.byref(cap), ctypes.sizeof(cap))
+            except Exception:
+                pass
         container = tk.Frame(root, bg=BG)
         container.pack(fill="both", expand=True)
 
