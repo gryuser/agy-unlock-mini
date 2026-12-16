@@ -2481,19 +2481,23 @@ def run_gui(args) -> int:
                 x2, y2 = cx + 8.3 * math.cos(rad), cy + 8.3 * math.sin(rad)
                 theme_canvas.create_line(x1, y1, x2, y2, fill=FG, width=1.4, capstyle="round")
         else:
-            # Настоящий залитый полумесяц через полигон
             import math
-            cx, cy = 14.0, 13.0
-            pts: list[float] = []
-            # Внешняя дуга от -60 до +150 градусов
-            for deg in range(-60, 155, 10):
+            cx, cy, R = 14.0, 13.0, 6.2
+            pts_xy: list[tuple[float, float]] = []
+            for deg in range(250, 15, -10):
                 rad = math.radians(deg)
-                pts.extend([cx + 6.5 * math.cos(rad), cy + 6.5 * math.sin(rad)])
-            # Внутренний вырез обратно от 150 к -60
-            for deg in range(150, -65, -10):
+                pts_xy.append((cx + R * math.cos(rad), cy + R * math.sin(rad)))
+            ix, iy, ir = cx + 3.4, cy - 3.2, 5.0
+            a_end = math.degrees(math.atan2(pts_xy[-1][1] - iy, pts_xy[-1][0] - ix))
+            a_start = math.degrees(math.atan2(pts_xy[0][1] - iy, pts_xy[0][0] - ix))
+            if a_start < a_end:
+                a_start += 360
+            for s in range(1, 14):
+                deg = a_end + (a_start - a_end) * s / 14
                 rad = math.radians(deg)
-                pts.extend([cx + 2.8 + 5.2 * math.cos(rad), cy - 1.8 + 5.2 * math.sin(rad)])
-            theme_canvas.create_polygon(pts, fill=FG, outline=FG, smooth=True)
+                pts_xy.append((ix + ir * math.cos(rad), iy + ir * math.sin(rad)))
+            flat_pts = [coord for xy in pts_xy for coord in xy]
+            theme_canvas.create_polygon(flat_pts, fill=FG, outline="")
         theme_canvas.bind("<Enter>", lambda _e: theme_canvas.configure(bg=BTN_HOVER))
         theme_canvas.bind("<Leave>", lambda _e: theme_canvas.configure(bg=BTN_BG))
         theme_canvas.bind("<Button-1>", lambda _e: toggle_theme())
