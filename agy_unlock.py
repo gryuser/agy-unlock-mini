@@ -31,7 +31,7 @@ from pathlib import Path
 from typing import Optional
 
 APP_NAME = "Agy Unlock"
-APP_VERSION = "1.3.3"
+APP_VERSION = "1.3.4"
 GITHUB_REPO = "gryuser/agy-unlock-mini"
 FIELD_FROM = b"ineligible"
 FIELD_TO = b"inexigible"
@@ -1339,15 +1339,31 @@ def self_update(on_status=None) -> tuple[bool, bool, str]:
             bat = cur_path.with_name("agy_unlock_update.cmd")
             bat.write_text(
                 "@echo off\r\n"
-                "ping -n 2 127.0.0.1 >nul\r\n"
-                f'move /y "{new_exe}" "{cur_path}" >nul\r\n'
+                "setlocal\r\n"
+                "for /l %%i in (1,1,20) do (\r\n"
+                f'  move /y "{new_exe}" "{cur_path}" >nul 2>&1 && goto :ok\r\n'
+                "  ping -n 2 127.0.0.1 >nul\r\n"
+                ")\r\n"
+                ":ok\r\n"
                 f'start "" "{cur_path}"\r\n'
                 'del "%~f0"\r\n',
                 encoding="utf-8",
             )
+            clean_env = {
+                k: v for k, v in os.environ.items()
+                if not k.startswith("_MEI") and k not in ("TCL_LIBRARY", "TK_LIBRARY")
+            }
+            flags = (
+                getattr(subprocess, "CREATE_NO_WINDOW", 0)
+                | getattr(subprocess, "DETACHED_PROCESS", 0)
+                | getattr(subprocess, "CREATE_NEW_PROCESS_GROUP", 0)
+            )
             subprocess.Popen(
                 ["cmd", "/c", str(bat)],
-                creationflags=getattr(subprocess, "CREATE_NO_WINDOW", 0),
+                cwd=str(cur_path.parent),
+                env=clean_env,
+                close_fds=True,
+                creationflags=flags,
             )
             return True, True, f"Updating to {tag} — restarting..."
 
@@ -2032,7 +2048,7 @@ def run_gui(args) -> int:
                 updated, should_exit, msg = self_update(on_status=log_bg)
                 root.after(0, lambda m=msg: write(m))
                 if updated and should_exit:
-                    root.after(900, root.destroy)
+                    root.after(150, root.destroy)
 
             threading.Thread(target=worker, daemon=True).start()
 
