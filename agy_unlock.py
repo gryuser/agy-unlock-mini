@@ -1514,7 +1514,7 @@ THEMES: dict[str, dict[str, str]] = {
         "BG": "#eef2f7",
         "CARD": "#ffffff",
         "CARD_ALT": "#f6f8fb",
-        "BORDER": "#d6dee8",
+        "BORDER": "#cbd5e1",
         "FG": "#0f172a",
         "MUTED": "#526075",
         "INPUT_BG": "#ffffff",
@@ -1530,8 +1530,8 @@ THEMES: dict[str, dict[str, str]] = {
         "RED_TEXT": "#b91c1c",
         "BLUE_BG": "#e8f1fb",
         "BLUE_TEXT": "#0369a1",
-        "BTN_BG": "#f1f5f9",
-        "BTN_HOVER": "#e2e8f0",
+        "BTN_BG": "#ffffff",
+        "BTN_HOVER": "#f1f5f9",
         "CLIENT_FG": "#1e293b",
     },
 }
@@ -2341,6 +2341,40 @@ def run_gui(args) -> int:
                     dwm.DwmSetWindowAttribute(hwnd, 35, ctypes.byref(cap), ctypes.sizeof(cap))
             except Exception:
                 pass
+        if sys.platform == "darwin":
+            try:
+                import ctypes
+                objc = ctypes.cdll.LoadLibrary("/usr/lib/libobjc.A.dylib")
+                ctypes.cdll.LoadLibrary("/System/Library/Frameworks/AppKit.framework/AppKit")
+                objc.objc_getClass.restype = ctypes.c_void_p
+                objc.sel_registerName.restype = ctypes.c_void_p
+                msg_send = ctypes.CFUNCTYPE(ctypes.c_void_p, ctypes.c_void_p, ctypes.c_void_p)(
+                    ("objc_msgSend", objc)
+                )
+                msg_send_str = ctypes.CFUNCTYPE(
+                    ctypes.c_void_p, ctypes.c_void_p, ctypes.c_void_p, ctypes.c_char_p
+                )(("objc_msgSend", objc))
+                msg_send_obj = ctypes.CFUNCTYPE(
+                    ctypes.c_void_p, ctypes.c_void_p, ctypes.c_void_p, ctypes.c_void_p
+                )(("objc_msgSend", objc))
+
+                ns_string_cls = objc.objc_getClass(b"NSString")
+                ns_app_cls = objc.objc_getClass(b"NSApplication")
+                ns_appearance_cls = objc.objc_getClass(b"NSAppearance")
+
+                sel_str = objc.sel_registerName(b"stringWithUTF8String:")
+                sel_shared = objc.sel_registerName(b"sharedApplication")
+                sel_named = objc.sel_registerName(b"appearanceNamed:")
+                sel_set_app = objc.sel_registerName(b"setAppearance:")
+
+                app_name = b"NSAppearanceNameDarkAqua" if current_theme == "dark" else b"NSAppearanceNameAqua"
+                ns_name = msg_send_str(ns_string_cls, sel_str, app_name)
+                appearance = msg_send_obj(ns_appearance_cls, sel_named, ns_name)
+                shared_app = msg_send(ns_app_cls, sel_shared)
+                if shared_app and appearance:
+                    msg_send_obj(shared_app, sel_set_app, appearance)
+            except Exception:
+                pass
         container = tk.Frame(root, bg=BG)
         container.pack(fill="both", expand=True)
 
@@ -2447,7 +2481,19 @@ def run_gui(args) -> int:
                 x2, y2 = cx + 8.3 * math.cos(rad), cy + 8.3 * math.sin(rad)
                 theme_canvas.create_line(x1, y1, x2, y2, fill=FG, width=1.4, capstyle="round")
         else:
-            theme_canvas.create_arc(7, 6, 21, 20, start=40, extent=250, style="arc", outline=FG, width=1.5)
+            # Настоящий залитый полумесяц через полигон
+            import math
+            cx, cy = 14.0, 13.0
+            pts: list[float] = []
+            # Внешняя дуга от -60 до +150 градусов
+            for deg in range(-60, 155, 10):
+                rad = math.radians(deg)
+                pts.extend([cx + 6.5 * math.cos(rad), cy + 6.5 * math.sin(rad)])
+            # Внутренний вырез обратно от 150 к -60
+            for deg in range(150, -65, -10):
+                rad = math.radians(deg)
+                pts.extend([cx + 2.8 + 5.2 * math.cos(rad), cy - 1.8 + 5.2 * math.sin(rad)])
+            theme_canvas.create_polygon(pts, fill=FG, outline=FG, smooth=True)
         theme_canvas.bind("<Enter>", lambda _e: theme_canvas.configure(bg=BTN_HOVER))
         theme_canvas.bind("<Leave>", lambda _e: theme_canvas.configure(bg=BTN_BG))
         theme_canvas.bind("<Button-1>", lambda _e: toggle_theme())
@@ -2499,9 +2545,28 @@ def run_gui(args) -> int:
             finally:
                 lang_menu.grab_release()
 
-        lang_btn = make_btn(right_hdr, "En / 中文 ▾", open_lang_menu)
-        lang_btn.configure(padx=12, pady=5)
-        lang_btn.pack(side="right")
+        lang_box = tk.Frame(
+            right_hdr,
+            bg=BTN_BG,
+            highlightthickness=1,
+            highlightbackground=BORDER,
+            cursor="hand2",
+        )
+        lang_box.pack(side="right")
+        lang_btn = tk.Label(
+            lang_box,
+            text="En / 中文 ▾",
+            bg=BTN_BG,
+            fg=FG,
+            padx=11,
+            pady=5,
+            cursor="hand2",
+            font=ui_font,
+        )
+        lang_btn.pack()
+        lang_btn.bind("<Enter>", lambda _e: lang_btn.configure(bg=BTN_HOVER))
+        lang_btn.bind("<Leave>", lambda _e: lang_btn.configure(bg=BTN_BG))
+        lang_btn.bind("<Button-1>", lambda _e: open_lang_menu())
 
         update_canvas = tk.Canvas(
             right_hdr,
