@@ -28,7 +28,7 @@ from pathlib import Path
 from typing import Optional
 
 APP_NAME = "Agy Unlock"
-APP_VERSION = "1.2.0"
+APP_VERSION = "1.2.1"
 FIELD_FROM = b"ineligible"
 FIELD_TO = b"inexigible"
 DEFAULT_PROXY_HOST = "127.0.0.1"
@@ -1561,6 +1561,42 @@ def run_gui(args) -> int:
         clear_btn.bind("<Button-1>", lambda _e: clear_log())
         clear_btn.pack(side="right")
 
+        syncing_vars = False
+
+        def _split_proxy_for_form(proxy_url: str, fallback_port: int) -> tuple[str, int]:
+            h, p = proxy_host_port(proxy_url, fallback_port)
+            if "://" in proxy_url and not proxy_url.lower().startswith("http://"):
+                scheme = proxy_url.split("://", 1)[0]
+                return f"{scheme}://{h}", p
+            return h, p
+
+        def _sync_detected_proxy(settings: dict) -> dict:
+            nonlocal syncing_vars
+            if settings["proxy_mode"] != "auto":
+                return settings
+            if is_port_open(settings["proxy_host"], settings["proxy_port"]):
+                return settings
+            proxy, _ = resolve_proxy_settings(settings["proxy_host"], settings["proxy_port"], "auto")
+            if not proxy:
+                return settings
+            new_host, new_port = _split_proxy_for_form(proxy, settings["proxy_port"])
+            if new_host == settings["proxy_host"] and new_port == settings["proxy_port"]:
+                return settings
+            updated = dict(settings)
+            updated["proxy_host"] = new_host
+            updated["proxy_port"] = new_port
+            syncing_vars = True
+            try:
+                host_var.set(new_host)
+                port_var.set(str(new_port))
+            finally:
+                syncing_vars = False
+            try:
+                save_settings(updated)
+            except OSError:
+                pass
+            return updated
+
         def describe_proxy(settings: dict) -> tuple[Optional[str], str]:
             host, port, mode = settings["proxy_host"], settings["proxy_port"], settings["proxy_mode"]
             proxy, why = resolve_proxy_settings(host, port, mode)
@@ -1568,13 +1604,15 @@ def run_gui(args) -> int:
                 return proxy, f"{proxy} ({why})"
             return None, tr("direct", why=why)
 
-        def update_status(settings: Optional[dict] = None) -> None:
+        def update_status(settings: Optional[dict] = None, sync_auto: bool = False) -> None:
             try:
                 settings = settings or read_form()
             except ValueError as e:
                 status_var.set(tr("err_settings", err=e))
                 status_lbl.configure(fg=RED_TEXT)
                 return
+            if sync_auto:
+                settings = _sync_detected_proxy(settings)
             proxy, text = describe_proxy(settings)
             status_var.set(tr("now", text=text))
             status_lbl.configure(fg=GREEN_TEXT if proxy else AMBER_TEXT)
@@ -1596,6 +1634,7 @@ def run_gui(args) -> int:
         def check_port() -> None:
             try:
                 settings = read_form()
+                settings = _sync_detected_proxy(settings)
                 save_settings(settings)
             except ValueError as e:
                 status_var.set(tr("err_settings", err=e))
@@ -1612,11 +1651,13 @@ def run_gui(args) -> int:
                 status_lbl.configure(fg=AMBER_TEXT)
                 write(tr("log_port_closed", host=host, port=port))
 
-        def _run_autosave() -> None:
+        def _run_autosave(sync_auto: bool = False) -> None:
             nonlocal autosave_job
             autosave_job = None
             try:
                 settings = read_form()
+                if sync_auto:
+                    settings = _sync_detected_proxy(settings)
                 save_settings(settings)
             except Exception:
                 update_status()
@@ -1625,6 +1666,8 @@ def run_gui(args) -> int:
 
         def schedule_autosave(*_args) -> None:
             nonlocal autosave_job
+            if syncing_vars:
+                return
             if autosave_job is not None:
                 try:
                     root.after_cancel(autosave_job)
@@ -1638,7 +1681,7 @@ def run_gui(args) -> int:
                     trace_var.trace_remove("write", cb_info[1])
         host_var.trace_add("write", schedule_autosave)
         port_var.trace_add("write", schedule_autosave)
-        mode_var.trace_add("write", lambda *_a: _run_autosave())
+        mode_var.trace_add("write", lambda *_a: _run_autosave(sync_auto=(mode_var.get() == "auto")))
         host_entry.bind("<FocusOut>", lambda _e: _run_autosave())
         port_entry.bind("<FocusOut>", lambda _e: _run_autosave())
         host_entry.bind("<Return>", lambda _e: _run_autosave())
@@ -1727,7 +1770,7 @@ def run_gui(args) -> int:
             nonlocal targets
             targets = discover_targets(args.antigravity_dir, args.language_server, args.agy)
             render_targets()
-            update_status()
+            update_status(sync_auto=True)
             write(tr("log_refreshed", n=len(targets)))
 
         def do_patch() -> None:
