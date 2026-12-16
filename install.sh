@@ -16,9 +16,14 @@ if [ "$OS" = "Linux" ] && { [ "$ARCH" = "x86_64" ] || [ "$ARCH" = "amd64" ]; }; 
   if [ -n "$URL" ]; then
     echo "Downloading $URL ..."
     if curl -fL "$URL" -o "$BIN_PATH.tmp"; then
-      mv -f "$BIN_PATH.tmp" "$BIN_PATH"
-      chmod +x "$BIN_PATH"
-      installed_bin=1
+      chmod +x "$BIN_PATH.tmp"
+      if "$BIN_PATH.tmp" --help >/dev/null 2>&1; then
+        mv -f "$BIN_PATH.tmp" "$BIN_PATH"
+        installed_bin=1
+      else
+        echo "Prebuilt binary is incompatible with this system glibc; falling back to agy_unlock.py..."
+        rm -f "$BIN_PATH.tmp"
+      fi
     else
       rm -f "$BIN_PATH.tmp"
     fi
