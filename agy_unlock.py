@@ -2009,6 +2009,294 @@ def run_gui(args) -> int:
 
 
 # ---------------------------------------------------------------------------
+# TUI (curses — терминальный интерфейс для SSH / headless без зависимостей)
+# ---------------------------------------------------------------------------
+
+def _can_start_tui() -> bool:
+    if not (sys.stdin.isatty() and sys.stdout.isatty()):
+        return False
+    try:
+        import curses  # noqa: F401
+        return True
+    except Exception:
+        return False
+
+
+def run_tui(args) -> int:
+    try:
+        import curses
+    except Exception as e:
+        print(f"curses недоступен: {e}. Используй команды status/patch/run.", file=sys.stderr)
+        return 1
+
+    saved = load_settings()
+    state = {
+        "host": args.proxy_host or saved["proxy_host"],
+        "port": int(args.port or saved["proxy_port"]),
+        "mode": args.proxy_mode or saved["proxy_mode"],
+        "lang": saved.get("lang", "ru"),
+        "theme": saved.get("theme", "dark"),
+    }
+    logs: list[str] = []
+
+    def tr(key: str, **kwargs) -> str:
+        table = I18N.get(state["lang"], I18N["ru"])
+        text = table.get(key, I18N["ru"].get(key, key))
+        return text.format(**kwargs) if kwargs else text
+
+    def add_log(msg: str) -> None:
+        ts = time.strftime("%H:%M:%S")
+        logs.append(f"[{ts}] {msg}")
+        if len(logs) > 50:
+            del logs[: len(logs) - 50]
+
+    def save_cur() -> None:
+        save_settings({
+            "proxy_host": state["host"],
+            "proxy_port": state["port"],
+            "proxy_mode": state["mode"],
+            "lang": state["lang"],
+            "theme": state["theme"],
+        })
+
+    def _tui_main(stdscr) -> int:
+        try:
+            curses.curs_set(0)
+        except Exception:
+            pass
+        stdscr.keypad(True)
+
+        if curses.has_colors():
+            curses.start_color()
+            try:
+                curses.use_default_colors()
+                bg = -1
+            except Exception:
+                bg = curses.COLOR_BLACK
+            curses.init_pair(1, curses.COLOR_GREEN, bg)
+            curses.init_pair(2, curses.COLOR_YELLOW, bg)
+            curses.init_pair(3, curses.COLOR_RED, bg)
+            curses.init_pair(4, curses.COLOR_CYAN, bg)
+            curses.init_pair(5, curses.COLOR_WHITE, bg)
+
+        C_OK = curses.color_pair(1) if curses.has_colors() else curses.A_BOLD
+        C_WARN = curses.color_pair(2) if curses.has_colors() else curses.A_BOLD
+        C_ERR = curses.color_pair(3) if curses.has_colors() else curses.A_BOLD
+        C_ACCENT = curses.color_pair(4) if curses.has_colors() else curses.A_BOLD
+        C_DIM = curses.A_DIM
+
+        targets = discover_targets(args.antigravity_dir, args.language_server, args.agy)
+        add_log(f"Найдено целей: {len(targets)}")
+
+        selected = 0
+        modes = ("auto", "on", "off")
+
+        def safe_add(y: int, x: int, text: str, attr: int = 0) -> None:
+            h, w = stdscr.getmaxyx()
+            if y < 0 or y >= h or x >= w:
+                return
+            avail = w - x - 1
+            if avail <= 0:
+                return
+            try:
+                stdscr.addnstr(y, x, text, avail, attr)
+            except curses.error:
+                pass
+
+        def prompt_input(label: str, initial: str) -> Optional[str]:
+            h, w = stdscr.getmaxyx()
+            y = max(0, h - 2)
+            safe_add(y, 0, " " * max(1, w - 1))
+            safe_add(y, 2, f"{label}: ", C_ACCENT | curses.A_BOLD)
+            curses.echo()
+            try:
+                curses.curs_set(1)
+            except Exception:
+                pass
+            try:
+                raw = stdscr.getstr(y, min(w - 2, 2 + len(label) + 2), 64)
+                val = raw.decode("utf-8", errors="replace").strip()
+                return val if val else initial
+            except Exception:
+                return None
+            finally:
+                curses.noecho()
+                try:
+                    curses.curs_set(0)
+                except Exception:
+                    pass
+
+        def do_patch(undo: bool) -> None:
+            nonlocal targets
+            targets = discover_targets(args.antigravity_dir, args.language_server, args.agy)
+            if not targets:
+                add_log(tr("no_targets"))
+                return
+            for t in targets:
+                try:
+                    _, msg = patch_target(t, undo=undo)
+                    add_log(f"{t.label}: {msg}")
+                except Exception as e:
+                    add_log(f"{t.label}: {tr('st_error')}: {e}")
+
+        def do_check_port() -> None:
+            url = build_proxy_url(state["host"], state["port"])
+            add_log(tr("port_checking", url=url))
+            render()
+            stdscr.refresh()
+            port_open, ping_ms, _ = measure_proxy_ping_ms(url)
+            if port_open and ping_ms is not None:
+                add_log(tr("port_open", url=url, ms=ping_ms))
+            elif port_open:
+                add_log(tr("port_no_vpn", url=url))
+            else:
+                add_log(tr("port_closed", host=state["host"], port=state["port"]))
+
+        def mode_label(m: str) -> str:
+            return tr(f"mode_{m}")
+
+        def render() -> list[tuple[str, str]]:
+            stdscr.erase()
+            h, w = stdscr.getmaxyx()
+            box_w = max(20, w - 2)
+
+            # Header
+            safe_add(0, 2, f"{APP_NAME}  v{APP_VERSION}", C_ACCENT | curses.A_BOLD)
+            lang_badge = f"[{LANG_LABELS.get(state['lang'], state['lang'])}]"
+            safe_add(0, max(2, w - len(lang_badge) - 2), lang_badge, C_DIM)
+            safe_add(1, 2, tr("subtitle"), C_DIM)
+
+            y = 3
+            # Targets box
+            safe_add(y, 2, f"── {tr('targets_title')} " + "─" * max(0, box_w - len(tr("targets_title")) - 6), C_DIM)
+            y += 1
+            if not targets:
+                safe_add(y, 4, tr("no_targets"), C_WARN)
+                y += 1
+            else:
+                for t in targets:
+                    info = inspect_binary(t.resolved)
+                    st = info["state"]
+                    if st == "patched":
+                        badge, b_attr = f"[{tr('st_patched')}]", C_OK | curses.A_BOLD
+                    elif st == "unpatched":
+                        badge, b_attr = f"[{tr('st_unpatched')}]", C_WARN | curses.A_BOLD
+                    elif st == "mixed":
+                        badge, b_attr = f"[{tr('st_mixed')}]", C_WARN | curses.A_BOLD
+                    else:
+                        badge, b_attr = f"[{st.upper()}]", C_ERR
+                    lbl = f"[{t.label}]"
+                    counts = f" [in={info['from']}, ex={info['to']}]" if st in ("patched", "unpatched", "mixed") else ""
+                    safe_add(y, 4, f"{lbl:<14}", C_ACCENT)
+                    safe_add(y, 19, f"{badge:<16}", b_attr)
+                    safe_add(y, 36, f"{t.path}{counts}")
+                    y += 1
+
+            y += 1
+            # Proxy box
+            safe_add(y, 2, f"── {tr('proxy_title')} " + "─" * max(0, box_w - len(tr("proxy_title")) - 6), C_DIM)
+            y += 1
+            proxy_url, why = resolve_proxy_settings(state["host"], state["port"], state["mode"])
+            safe_add(y, 4, f"{tr('host')} {state['host']}   {tr('port')} {state['port']}   | {mode_label(state['mode'])}")
+            y += 1
+            if proxy_url:
+                safe_add(y, 4, tr("now", text=f"{proxy_url} ({why})"), C_OK)
+            else:
+                safe_add(y, 4, tr("now", text=tr("direct", why=why)), C_WARN)
+            y += 2
+
+            # Actions menu
+            actions = [
+                ("patch", tr("btn_patch")),
+                ("unpatch", tr("btn_unpatch")),
+                ("check", tr("btn_check")),
+                ("refresh", tr("btn_refresh")),
+                ("mode", f"Mode: {mode_label(state['mode'])}"),
+                ("edit_proxy", f"{tr('host')} {state['host']} / {tr('port')} {state['port']}"),
+                ("lang", f"Language: {LANG_LABELS.get(state['lang'], state['lang'])}"),
+                ("quit", "Quit (q)"),
+            ]
+            safe_add(y, 2, "── MENU " + "─" * max(0, box_w - 10), C_DIM)
+            y += 1
+            for idx, (_, label) in enumerate(actions):
+                if y >= h - 4:
+                    break
+                is_sel = idx == selected
+                prefix = " > " if is_sel else "   "
+                attr = (curses.A_REVERSE | curses.A_BOLD) if is_sel else 0
+                safe_add(y, 3, f"{prefix}{label:<42}", attr)
+                y += 1
+
+            # Logs
+            if y < h - 3:
+                y += 1
+                safe_add(y, 2, f"── {tr('log_title')} " + "─" * max(0, box_w - len(tr("log_title")) - 6), C_DIM)
+                y += 1
+                max_logs = max(0, h - 2 - y)
+                for line in logs[-max_logs:]:
+                    safe_add(y, 4, line, C_DIM)
+                    y += 1
+
+            # Footer
+            footer = "↑/↓: select   Enter/Space: run   r: refresh   q: quit"
+            safe_add(h - 1, 2, footer, C_ACCENT)
+            stdscr.refresh()
+            return actions
+
+        while True:
+            actions = render()
+            ch = stdscr.getch()
+            if ch in (ord("q"), ord("Q"), 27):
+                return 0
+            elif ch in (curses.KEY_UP, ord("k"), ord("K")):
+                selected = (selected - 1) % len(actions)
+            elif ch in (curses.KEY_DOWN, ord("j"), ord("J"), 9):
+                selected = (selected + 1) % len(actions)
+            elif ch in (ord("r"), ord("R")):
+                targets = discover_targets(args.antigravity_dir, args.language_server, args.agy)
+                add_log(f"Обновлено: найдено целей — {len(targets)}")
+            elif ch in (ord("p"), ord("P")):
+                do_patch(False)
+            elif ch in (ord("u"), ord("U")):
+                do_patch(True)
+            elif ch in (ord("c"), ord("C")):
+                do_check_port()
+            elif ch in (10, 13, curses.KEY_ENTER, ord(" ")):
+                act = actions[selected][0]
+                if act == "patch":
+                    do_patch(False)
+                elif act == "unpatch":
+                    do_patch(True)
+                elif act == "check":
+                    do_check_port()
+                elif act == "refresh":
+                    targets = discover_targets(args.antigravity_dir, args.language_server, args.agy)
+                    add_log(f"Обновлено: найдено целей — {len(targets)}")
+                elif act == "mode":
+                    idx = modes.index(state["mode"]) if state["mode"] in modes else 0
+                    state["mode"] = modes[(idx + 1) % len(modes)]
+                    save_cur()
+                    add_log(f"Mode: {state['mode']}")
+                elif act == "edit_proxy":
+                    nh = prompt_input(tr("host").rstrip(":"), state["host"])
+                    if nh:
+                        state["host"] = nh
+                    np = prompt_input(tr("port").rstrip(":"), str(state["port"]))
+                    if np and np.isdigit() and 1 <= int(np) <= 65535:
+                        state["port"] = int(np)
+                    save_cur()
+                    add_log(f"Saved: {state['host']}:{state['port']}")
+                elif act == "lang":
+                    idx = SUPPORTED_LANGS.index(state["lang"]) if state["lang"] in SUPPORTED_LANGS else 0
+                    state["lang"] = SUPPORTED_LANGS[(idx + 1) % len(SUPPORTED_LANGS)]
+                    save_cur()
+                elif act == "quit":
+                    return 0
+
+    return curses.wrapper(_tui_main)
+
+
+# ---------------------------------------------------------------------------
 # Smoke test (для CI)
 # ---------------------------------------------------------------------------
 
@@ -2060,7 +2348,7 @@ def build_parser() -> argparse.ArgumentParser:
     p.add_argument("--json", action="store_true", help="вывод status в JSON")
     p.add_argument("--smoke-test", action="store_true", help="проверка запуска (для CI)")
     p.add_argument("--smoke-report", help="путь для JSON-отчёта --smoke-test")
-    p.add_argument("command", choices=["status", "patch", "unpatch", "run", "gui", "help"], nargs="?", default=None)
+    p.add_argument("command", choices=["status", "patch", "unpatch", "run", "gui", "tui", "help"], nargs="?", default=None)
     p.add_argument("rest", nargs=argparse.REMAINDER, help="для run: [desktop|cli] [-- аргументы agy]")
     return p
 
@@ -2092,10 +2380,15 @@ def main(argv: Optional[list[str]] = None) -> int:
     if args.command is None:
         if _can_start_gui():
             return run_gui(args)
+        if _can_start_tui():
+            return run_tui(args)
         args.command = "status"
 
     if args.command == "gui":
         return run_gui(args)
+
+    if args.command == "tui":
+        return run_tui(args)
 
     targets = discover_targets(args.antigravity_dir, args.language_server, args.agy)
 

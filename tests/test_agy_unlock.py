@@ -112,6 +112,12 @@ class TestSmokeCli(unittest.TestCase):
             self.assertEqual(data["app"], agy_unlock.APP_NAME)
             self.assertEqual(data["version"], agy_unlock.APP_VERSION)
 
+    def test_tui_parser_and_tty_check(self) -> None:
+        args = agy_unlock.build_parser().parse_args(["tui"])
+        self.assertEqual(args.command, "tui")
+        with mock.patch.object(agy_unlock.sys.stdin, "isatty", return_value=False):
+            self.assertFalse(agy_unlock._can_start_tui())
+
 
 if __name__ == "__main__":
     unittest.main()

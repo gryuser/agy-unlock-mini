@@ -54,7 +54,7 @@ curl -fsSL https://raw.githubusercontent.com/gryuser/agy-unlock-mini/main/instal
 irm https://raw.githubusercontent.com/gryuser/agy-unlock-mini/main/install.ps1 | iex
 ```
 
-После установки на Linux / macOS утилита доступна в `~/.local/bin/agy-unlock` (`status`, `patch`, `unpatch`, `run cli -- ...`).
+После установки на Linux / macOS утилита доступна в `~/.local/bin/agy-unlock`. Запуск без аргументов (или `agy-unlock tui`) открывает **интерактивный терминальный интерфейс (TUI)** со стрелками (`↑`/`↓` — выбор, `Enter`/`Пробел` — действие, `r` — обновить, `q` — выход). Также доступны CLI-команды (`status`, `patch`, `unpatch`, `run cli -- ...`).
 
 ---
 

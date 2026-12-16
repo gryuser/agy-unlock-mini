@@ -68,7 +68,7 @@ irm https://raw.githubusercontent.com/gryuser/agy-unlock-mini/main/install.ps1 |
 
 <div dir="rtl">
 
-پس از نصب در لینوکس / مک‌اواس، ابزار در مسیر `~/.local/bin/agy-unlock` در دسترس است (`status`, `patch`, `unpatch`, `run cli -- ...`).
+پس از نصب در لینوکس / مک‌اواس، ابزار در مسیر `~/.local/bin/agy-unlock` در دسترس است. اجرای بدون آرگومان (یا `agy-unlock tui`) **رابط تعاملی ترمینال (TUI)** را باز می‌کند (`↑`/`↓` انتخاب، `Enter`/`Space` اجرا، `r` بروزرسانی، `q` خروج). دستورات مستقیم CLI (`status`, `patch`, `unpatch`, `run cli -- ...`) نیز در دسترس هستند.
 
 ---
 

@@ -54,7 +54,7 @@ curl -fsSL https://raw.githubusercontent.com/gryuser/agy-unlock-mini/main/instal
 irm https://raw.githubusercontent.com/gryuser/agy-unlock-mini/main/install.ps1 | iex
 ```
 
-安裝完成後，Linux / macOS 可直接使用 `~/.local/bin/agy-unlock`（支援 `status`、`patch`、`unpatch`、`run cli -- ...`）。
+安裝完成後，Linux / macOS 可直接使用 `~/.local/bin/agy-unlock`。無參數執行（或 `agy-unlock tui`）會開啟**終端機互動介面 (TUI)**（`↑`/`↓` 選擇，`Enter`/`Space` 執行，`r` 重新整理，`q` 退出），也支援直接呼叫 CLI 命令（`status`、`patch`、`unpatch`、`run cli -- ...`）。
 
 ---
 
