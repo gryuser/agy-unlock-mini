@@ -26,7 +26,7 @@ No third-party servers, licenses, groups, or certificates.
 
 ## Prebuilt Releases (Recommended)
 
-Download a **single file** from [Releases](https://github.com/gryuser/agy-unlock-mini/releases) and run it — no installer or script folders required:
+Download a **single file** from [Releases](https://github.com/gryuser/antigravity-unlock-app/releases) and run it — no installer or script folders required:
 
 - **Windows (x64):** `AgyUnlock-v*-win64.exe` — download and double-click (`agy_unlock_settings.json` is stored in `%LOCALAPPDATA%\AgyUnlock`).
 - **macOS (Apple Silicon / Intel):** `AgyUnlock-v*-macos-arm64.dmg` or `AgyUnlock-v*-macos-x64.dmg` — open and drag `AgyUnlock.app` to `Applications`.
@@ -44,7 +44,7 @@ For SSH servers or quick terminal setup. The command automatically downloads the
 **Linux x64 (bash / sh):**
 
 ```bash
-curl -fsSL https://raw.githubusercontent.com/gryuser/agy-unlock-mini/main/install.sh | sh
+curl -fsSL https://raw.githubusercontent.com/gryuser/antigravity-unlock-app/main/install.sh | sh
 ```
 
 Open the interactive terminal UI (TUI):
@@ -57,7 +57,7 @@ agy-unlock
 Install and patch immediately in one command (without TUI):
 
 ```bash
-curl -fsSL https://raw.githubusercontent.com/gryuser/agy-unlock-mini/main/install.sh | sh -s -- patch
+curl -fsSL https://raw.githubusercontent.com/gryuser/antigravity-unlock-app/main/install.sh | sh -s -- patch
 ```
 
 **Auto-patch after `agy` auto-updates (keeps the patch active):**
@@ -79,7 +79,7 @@ agy-unlock pac off           # stop and restore previous system PAC setting
 **Windows (PowerShell):**
 
 ```powershell
-irm https://raw.githubusercontent.com/gryuser/agy-unlock-mini/main/install.ps1 | iex
+irm https://raw.githubusercontent.com/gryuser/antigravity-unlock-app/main/install.ps1 | iex
 ```
 
 ---

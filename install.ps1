@@ -1,6 +1,6 @@
 $ErrorActionPreference = "Stop"
 
-$Repo = "gryuser/agy-unlock-mini"
+$Repo = "gryuser/antigravity-unlock-app"
 $InstallDir = if ($env:AGY_UNLOCK_INSTALL_DIR) { $env:AGY_UNLOCK_INSTALL_DIR } else { Join-Path $env:LOCALAPPDATA "AgyUnlock" }
 New-Item -ItemType Directory -Force -Path $InstallDir | Out-Null
 $ExePath = Join-Path $InstallDir "AgyUnlock.exe"

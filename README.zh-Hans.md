@@ -26,7 +26,7 @@
 
 ## 预编译版本（推荐）
 
-从 [Releases](https://github.com/gryuser/agy-unlock-mini/releases) 下载**单个文件**直接运行，无需安装：
+从 [Releases](https://github.com/gryuser/antigravity-unlock-app/releases) 下载**单个文件**直接运行，无需安装：
 
 - **Windows (x64)：** `AgyUnlock-v*-win64.exe` — 下载后双击运行（配置文件保存在 `%LOCALAPPDATA%\AgyUnlock\agy_unlock_settings.json`）。
 - **macOS (Apple Silicon / Intel)：** `AgyUnlock-v*-macos-arm64.dmg` 或 `AgyUnlock-v*-macos-x64.dmg` — 打开并将 `AgyUnlock.app` 拖入 `Applications`。
@@ -44,7 +44,7 @@
 **Linux x64 (bash / sh)：**
 
 ```bash
-curl -fsSL https://raw.githubusercontent.com/gryuser/agy-unlock-mini/main/install.sh | sh
+curl -fsSL https://raw.githubusercontent.com/gryuser/antigravity-unlock-app/main/install.sh | sh
 ```
 
 打开终端交互界面 (TUI)：
@@ -57,7 +57,7 @@ agy-unlock
 一键安装并立即打补丁：
 
 ```bash
-curl -fsSL https://raw.githubusercontent.com/gryuser/agy-unlock-mini/main/install.sh | sh -s -- patch
+curl -fsSL https://raw.githubusercontent.com/gryuser/antigravity-unlock-app/main/install.sh | sh -s -- patch
 ```
 
 **`agy` 自动更新后自动重打补丁（防止补丁失效）：**
@@ -79,7 +79,7 @@ agy-unlock pac off           # 关闭并恢复系统原有 PAC 设置
 **Windows (PowerShell)：**
 
 ```powershell
-irm https://raw.githubusercontent.com/gryuser/agy-unlock-mini/main/install.ps1 | iex
+irm https://raw.githubusercontent.com/gryuser/antigravity-unlock-app/main/install.ps1 | iex
 ```
 
 ---

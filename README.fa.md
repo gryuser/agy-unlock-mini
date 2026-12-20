@@ -28,7 +28,7 @@
 
 ## نسخه‌های آماده (پیشنهادی)
 
-فقط **یک فایل** را از بخش [Releases](https://github.com/gryuser/agy-unlock-mini/releases) دانلود و اجرا کنید — بدون نیاز به نصب:
+فقط **یک فایل** را از بخش [Releases](https://github.com/gryuser/antigravity-unlock-app/releases) دانلود و اجرا کنید — بدون نیاز به نصب:
 
 - **ویندوز (x64):** `AgyUnlock-v*-win64.exe` — دانلود و اجرای مستقیم (تنظیمات در `%LOCALAPPDATA%\AgyUnlock\agy_unlock_settings.json` ذخیره می‌شود).
 - **مک‌اواس (Apple Silicon / Intel):** `AgyUnlock-v*-macos-arm64.dmg` یا `AgyUnlock-v*-macos-x64.dmg` — باز کنید و `AgyUnlock.app` را به پوشه `Applications` بکشید.
@@ -48,7 +48,7 @@
 </div>
 
 ```bash
-curl -fsSL https://raw.githubusercontent.com/gryuser/agy-unlock-mini/main/install.sh | sh
+curl -fsSL https://raw.githubusercontent.com/gryuser/antigravity-unlock-app/main/install.sh | sh
 ```
 
 <div dir="rtl">
@@ -70,7 +70,7 @@ agy-unlock
 </div>
 
 ```bash
-curl -fsSL https://raw.githubusercontent.com/gryuser/agy-unlock-mini/main/install.sh | sh -s -- patch
+curl -fsSL https://raw.githubusercontent.com/gryuser/antigravity-unlock-app/main/install.sh | sh -s -- patch
 ```
 
 <div dir="rtl">
@@ -104,7 +104,7 @@ agy-unlock pac off           # غیرفعال‌سازی و بازگردانی �
 </div>
 
 ```powershell
-irm https://raw.githubusercontent.com/gryuser/agy-unlock-mini/main/install.ps1 | iex
+irm https://raw.githubusercontent.com/gryuser/antigravity-unlock-app/main/install.ps1 | iex
 ```
 
 <div dir="rtl">

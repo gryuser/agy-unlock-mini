@@ -1,7 +1,7 @@
 #!/bin/sh
 set -eu
 
-REPO="gryuser/agy-unlock-mini"
+REPO="gryuser/antigravity-unlock-app"
 INSTALL_DIR="${AGY_UNLOCK_INSTALL_DIR:-$HOME/.local/bin}"
 BIN_PATH="$INSTALL_DIR/agy-unlock"
 

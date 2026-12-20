@@ -14,7 +14,7 @@ import (
 const (
 	AppName            = "Antigravity Unlock App"
 	AppVersion         = "2.0.0"
-	GitHubRepo         = "gryuser/agy-unlock-mini"
+	GitHubRepo         = "gryuser/antigravity-unlock-app"
 	FieldFrom          = "ineligible"
 	FieldTo            = "inexigible"
 	DefaultProxyHost   = "127.0.0.1"

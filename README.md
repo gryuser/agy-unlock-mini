@@ -26,7 +26,7 @@
 
 ## Готовые сборки (Рекомендуется)
 
-Скачай **один файл** из [Releases](https://github.com/gryuser/agy-unlock-mini/releases) и запусти — без установки и папок со скриптами:
+Скачай **один файл** из [Releases](https://github.com/gryuser/antigravity-unlock-app/releases) и запусти — без установки и папок со скриптами:
 
 - **Windows (x64):** `AgyUnlock-v*-win64.exe` — скачать и запустить двойным кликом (настройки `agy_unlock_settings.json` сохраняются в `%LOCALAPPDATA%\AgyUnlock`).
 - **macOS (Apple Silicon / Intel):** `AgyUnlock-v*-macos-arm64.dmg` или `AgyUnlock-v*-macos-x64.dmg` — открыть и перенести `AgyUnlock.app` в `Applications`.
@@ -44,7 +44,7 @@
 **Linux x64 (bash / sh):**
 
 ```bash
-curl -fsSL https://raw.githubusercontent.com/gryuser/agy-unlock-mini/main/install.sh | sh
+curl -fsSL https://raw.githubusercontent.com/gryuser/antigravity-unlock-app/main/install.sh | sh
 ```
 
 Открыть интерактивное меню (TUI) в терминале:
@@ -57,7 +57,7 @@ agy-unlock
 Установить и сразу пропатчить одной командой (без TUI):
 
 ```bash
-curl -fsSL https://raw.githubusercontent.com/gryuser/agy-unlock-mini/main/install.sh | sh -s -- patch
+curl -fsSL https://raw.githubusercontent.com/gryuser/antigravity-unlock-app/main/install.sh | sh -s -- patch
 ```
 
 **Автопатч после автообновлений `agy` (чтобы патч не слетал):**
@@ -79,7 +79,7 @@ agy-unlock pac off           # выключить и вернуть систем
 **Windows (PowerShell):**
 
 ```powershell
-irm https://raw.githubusercontent.com/gryuser/agy-unlock-mini/main/install.ps1 | iex
+irm https://raw.githubusercontent.com/gryuser/antigravity-unlock-app/main/install.ps1 | iex
 ```
 
 ---

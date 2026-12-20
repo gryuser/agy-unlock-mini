@@ -1,0 +1,50 @@
+name: Mirror to GitLab Backup
+
+on:
+  push:
+    branches:
+      - main
+    tags:
+      - 'v*'
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  mirror:
+    name: Mirror branches and tags to GitLab
+    runs-on: ubuntu-latest
+
+    steps:
+      - name: Checkout full repository
+        uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
+          fetch-tags: true
+
+      - name: Push mirror to GitLab
+        env:
+          GITLAB_BACKUP_TOKEN: ${{ secrets.GITLAB_BACKUP_TOKEN }}
+          GITLAB_REPO: gitlab.com/mrgr-group/antigravity-unlock-app.git
+        run: |
+          set -euo pipefail
+          if [ -z "${GITLAB_BACKUP_TOKEN:-}" ]; then
+            echo "::notice::GITLAB_BACKUP_TOKEN secret is not set yet; skipping GitLab mirror."
+            exit 0
+          fi
+          ASKPASS="$(mktemp)"
+          trap 'rm -f "$ASKPASS"' EXIT
+          cat <<'EOF' > "$ASKPASS"
+          #!/bin/sh
+          case "$1" in
+            *Username*) echo "oauth2" ;;
+            *Password*) printf '%s' "$GITLAB_BACKUP_TOKEN" ;;
+          esac
+          EOF
+          chmod 700 "$ASKPASS"
+          GIT_TERMINAL_PROMPT=0 GIT_ASKPASS="$ASKPASS" git push "https://${GITLAB_REPO}" \
+            "HEAD:refs/heads/main" --force
+          GIT_TERMINAL_PROMPT=0 GIT_ASKPASS="$ASKPASS" git push "https://${GITLAB_REPO}" \
+            --tags --force
+          echo "Mirrored main and tags to https://${GITLAB_REPO}"
