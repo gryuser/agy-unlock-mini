@@ -11,6 +11,10 @@ on:
 permissions:
   contents: read
 
+concurrency:
+  group: mirror-gitlab-backup
+  cancel-in-progress: false
+
 jobs:
   mirror:
     name: Mirror branches and tags to GitLab
