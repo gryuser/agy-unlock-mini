@@ -1,0 +1,17 @@
+{
+  "$schema": "https://wails.io/schemas/config.v2.json",
+  "name": "AgyUnlock",
+  "outputfilename": "AgyUnlock",
+  "frontend:install": "",
+  "frontend:build": "",
+  "frontend:dev:watcher": "",
+  "frontend:dev:serverUrl": "",
+  "author": {
+    "name": "gryuser"
+  },
+  "info": {
+    "productName": "Agy Unlock",
+    "productVersion": "2.0.0",
+    "comments": "Antigravity eligibility unlocker & AI Studio PAC manager"
+  }
+}

@@ -1,0 +1,230 @@
+<!DOCTYPE html>
+<html lang="ru" dir="ltr" data-theme="dark">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>Agy Unlock</title>
+  <link rel="stylesheet" href="app.css" />
+</head>
+<body>
+  <div class="app-shell">
+    <!-- Header -->
+    <header class="header">
+      <div class="header-left">
+        <div class="title-row">
+          <h1 class="app-title" id="app-title">Agy Unlock</h1>
+          <span class="version-badge mono" id="app-version">v2.0.0</span>
+        </div>
+        <p class="subtitle" id="app-subtitle">Локальный патч (ineligible → inexigible) и запуск с прокси</p>
+      </div>
+      <div class="header-right">
+        <button
+          type="button"
+          class="icon-btn update-btn"
+          id="btn-update"
+          aria-label="Update Agy Unlock"
+          title="Update Agy Unlock"
+          disabled
+        >
+          <svg viewBox="0 0 24 24" width="18" height="18" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+            <circle cx="12" cy="12" r="9" />
+            <line x1="12" y1="16.5" x2="12" y2="8" />
+            <polyline points="8.5 11.5 12 8 15.5 11.5" />
+          </svg>
+        </button>
+
+        <div class="lang-dropdown" id="lang-dropdown">
+          <button
+            type="button"
+            class="hdr-btn"
+            id="btn-lang"
+            aria-haspopup="menu"
+            aria-expanded="false"
+            aria-controls="lang-menu"
+          >
+            <span>En / 中文</span>
+            <span class="caret" aria-hidden="true">▾</span>
+          </button>
+          <div class="lang-menu hidden" id="lang-menu" role="menu"></div>
+        </div>
+
+        <button
+          type="button"
+          class="icon-btn theme-btn"
+          id="btn-theme"
+          aria-label="Toggle theme"
+          title="Toggle theme"
+        >
+          <!-- Sun icon (shown in dark theme to switch to light) -->
+          <svg class="icon-sun" viewBox="0 0 24 24" width="16" height="16" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" aria-hidden="true">
+            <circle cx="12" cy="12" r="4.2" />
+            <line x1="12" y1="2.5" x2="12" y2="5.2" />
+            <line x1="12" y1="18.8" x2="12" y2="21.5" />
+            <line x1="2.5" y1="12" x2="5.2" y2="12" />
+            <line x1="18.8" y1="12" x2="21.5" y2="12" />
+            <line x1="5.28" y1="5.28" x2="7.19" y2="7.19" />
+            <line x1="16.81" y1="16.81" x2="18.72" y2="18.72" />
+            <line x1="5.28" y1="18.72" x2="7.19" y2="16.81" />
+            <line x1="16.81" y1="7.19" x2="18.72" y2="5.28" />
+          </svg>
+          <!-- Crescent moon icon (shown in light theme to switch to dark) -->
+          <svg class="icon-moon" viewBox="0 0 24 24" width="16" height="16" fill="currentColor" aria-hidden="true">
+            <path d="M20.354 15.354A9 9 0 0 1 8.646 3.646 9.003 9.003 0 0 0 12 21a9.003 9.003 0 0 0 8.354-5.646z" />
+          </svg>
+        </button>
+      </div>
+    </header>
+
+    <!-- Targets Card -->
+    <section class="card targets-card" aria-labelledby="targets-title">
+      <div class="card-title" id="targets-title">ОБНАРУЖЕННЫЕ ЦЕЛИ</div>
+      <div class="targets-body" id="targets-list"></div>
+    </section>
+
+    <!-- Proxy Card -->
+    <section class="card proxy-card" aria-labelledby="proxy-title">
+      <div class="card-title" id="proxy-title">ПРОКСИ (XRAY / HTTP MIXED)</div>
+      <div class="proxy-row-inputs">
+        <div class="input-group">
+          <label class="field-label" for="input-host" id="label-host">Хост:</label>
+          <input
+            type="text"
+            id="input-host"
+            class="text-input mono host-input"
+            dir="ltr"
+            spellcheck="false"
+            autocomplete="off"
+            value="127.0.0.1"
+          />
+        </div>
+        <div class="input-group">
+          <label class="field-label" for="input-port" id="label-port">Порт:</label>
+          <input
+            type="text"
+            id="input-port"
+            class="text-input mono port-input"
+            dir="ltr"
+            inputmode="numeric"
+            spellcheck="false"
+            autocomplete="off"
+            value="8000"
+          />
+        </div>
+        <button type="button" class="ai-pill mono" id="btn-aistudio">
+          AI Studio API: ВЫКЛ
+        </button>
+      </div>
+
+      <div class="proxy-row-modes" role="radiogroup" aria-labelledby="proxy-title">
+        <label class="radio-option">
+          <input type="radio" name="proxy-mode" value="auto" checked />
+          <span class="radio-dot" aria-hidden="true"></span>
+          <span id="label-mode-auto">Авто (порт / система / VPN)</span>
+        </label>
+        <label class="radio-option">
+          <input type="radio" name="proxy-mode" value="on" />
+          <span class="radio-dot" aria-hidden="true"></span>
+          <span id="label-mode-on">Всегда использовать</span>
+        </label>
+        <label class="radio-option">
+          <input type="radio" name="proxy-mode" value="off" />
+          <span class="radio-dot" aria-hidden="true"></span>
+          <span id="label-mode-off">Без прокси</span>
+        </label>
+      </div>
+
+      <div class="proxy-row-status">
+        <div class="status-line mono is-muted" id="proxy-status">—</div>
+      </div>
+    </section>
+
+    <!-- Actions Bar -->
+    <div class="actions-bar">
+      <div class="actions-left">
+        <button type="button" class="btn btn-green btn-bold" id="btn-launch">Запустить Antigravity</button>
+        <button type="button" class="btn btn-accent" id="btn-patch">Пропатчить</button>
+        <button type="button" class="btn btn-danger-text" id="btn-unpatch">Откатить</button>
+        <button type="button" class="btn" id="btn-refresh">Обновить</button>
+        <button type="button" class="btn btn-autopatch" id="btn-autopatch">Автопатч: ВЫКЛ</button>
+      </div>
+      <div class="actions-right">
+        <button type="button" class="btn" id="btn-save">Сохранить</button>
+        <button type="button" class="btn" id="btn-check">Проверить порт</button>
+      </div>
+    </div>
+
+    <!-- Log Card -->
+    <section class="card log-card" aria-labelledby="log-title">
+      <div class="log-header">
+        <div class="card-title" id="log-title">ЖУРНАЛ</div>
+        <div class="log-tools">
+          <button type="button" class="link-btn mono" id="btn-copy">Копировать</button>
+          <button type="button" class="link-btn mono" id="btn-clear">Очистить</button>
+        </div>
+      </div>
+      <div class="log-body mono" id="log-output" tabindex="0" aria-live="polite"></div>
+    </section>
+
+    <!-- Footer -->
+    <footer class="footer mono" id="settings-footer" dir="ltr"></footer>
+  </div>
+
+  <!-- AI Studio API Modal Overlay -->
+  <div class="modal-backdrop hidden" id="ai-modal-backdrop" role="dialog" aria-modal="true" aria-labelledby="ai-dlg-title">
+    <div class="modal-panel" id="ai-modal-panel">
+      <div class="modal-header">
+        <h2 class="modal-title" id="ai-dlg-title">Google AI Studio API</h2>
+        <p class="modal-desc" id="ai-dlg-desc"></p>
+      </div>
+
+      <div class="modal-card">
+        <div class="card-title" id="ai-domains-hdr">ДОМЕНЫ</div>
+        <div class="modal-checks">
+          <label class="check-option">
+            <input type="checkbox" id="ai-chk-gemini" checked />
+            <span class="check-box" aria-hidden="true"></span>
+            <span id="ai-lbl-gemini"></span>
+          </label>
+          <label class="check-option">
+            <input type="checkbox" id="ai-chk-web" />
+            <span class="check-box" aria-hidden="true"></span>
+            <span id="ai-lbl-web"></span>
+          </label>
+          <label class="check-option">
+            <input type="checkbox" id="ai-chk-other" />
+            <span class="check-box" aria-hidden="true"></span>
+            <span id="ai-lbl-other"></span>
+          </label>
+        </div>
+        <label class="field-sublabel" for="ai-custom-domains" id="ai-custom-lbl"></label>
+        <textarea
+          id="ai-custom-domains"
+          class="text-area mono"
+          dir="ltr"
+          rows="3"
+          spellcheck="false"
+          placeholder="api.example.com"
+        ></textarea>
+      </div>
+
+      <div class="modal-card">
+        <div class="card-title" id="ai-status-hdr">СТАТУС</div>
+        <div class="modal-status-line mono is-muted" id="ai-directive" dir="ltr"></div>
+        <div class="modal-status-line mono is-muted" id="ai-status-text"></div>
+        <div class="modal-status-line mono is-muted hidden" id="ai-chain-text" dir="ltr"></div>
+      </div>
+
+      <div class="modal-actions">
+        <div class="modal-actions-left">
+          <button type="button" class="btn btn-green btn-bold" id="ai-btn-toggle"></button>
+          <button type="button" class="btn" id="ai-btn-save"></button>
+          <button type="button" class="btn" id="ai-btn-verify"></button>
+        </div>
+        <button type="button" class="btn" id="ai-btn-close"></button>
+      </div>
+    </div>
+  </div>
+
+  <script src="app.js"></script>
+</body>
+</html>

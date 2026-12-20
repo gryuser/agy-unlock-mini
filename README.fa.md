@@ -14,14 +14,15 @@
 
 <div dir="rtl">
 
-ابزار محلی و سبک برای Antigravity و Agy CLI. نوشته‌شده با پایتون خالص بدون وابستگی خارجی و قابل اجرا به‌صورت **یک فایل اجرایی مستقل**.
+ابزار بومی (Native) و سبک برای Antigravity و Agy CLI نوشته‌شده با **Go + Wails v2** (بدون Python و PyInstaller). به‌صورت **یک باینری مستقل** با رابط گرافیکی سریع، پشتیبانی از ۵ زبان (`ru`, `en`, `fa`, `zh-Hans`, `zh-Hant`)، تم تیره/روشن و نسخه استاتیک CLI/TUI لینوکس (`CGO_ENABLED=0`) ارائه می‌شود.
 
-دقیقاً دو کار انجام می‌دهد:
+کارهای این ابزار:
 
 1. در فایل‌های باینری `language_server` و `agy` فیلد protobuf به نام `ineligible` را به `inexigible` تغییر می‌دهد (طول بایت دقیقاً یکسان است، بنابراین فایل خراب نمی‌شود و کاملاً برگشت‌پذیر است).
 2. کلاینت را با پروکسی محلی، پروکسی سیستم یا به‌صورت مستقیم روی VPN/TUN اجرا می‌کند (به‌طور پیش‌فرض اگر پورت پروکسی محلی Xray روی `http://127.0.0.1:8000` باز باشد، از آن استفاده می‌کند).
+3. به‌صورت اختیاری یک **پروکسی PAC انتخابی برای Google AI Studio / Gemini API** اجرا می‌کند (`pac on|off|status` یا کلید داخل رابط گرافیکی) تا فقط دامنه‌های انتخاب‌شده از پروکسی عبور کنند.
 
-هیچ سرور خارجی، لایسنس، گروه، گواهی‌نامه یا تغییری در تنظیمات سیستم وجود ندارد. تمام تغییرات فقط روی باینری‌های مشخص‌شده انجام می‌شود.
+هیچ سرور خارجی، لایسنس، گروه یا گواهی‌نامه‌ای وجود ندارد.
 
 ---
 
@@ -32,7 +33,7 @@
 - **ویندوز (x64):** `AgyUnlock-v*-win64.exe` — دانلود و اجرای مستقیم (تنظیمات در `%LOCALAPPDATA%\AgyUnlock\agy_unlock_settings.json` ذخیره می‌شود).
 - **مک‌اواس (Apple Silicon / Intel):** `AgyUnlock-v*-macos-arm64.dmg` یا `AgyUnlock-v*-macos-x64.dmg` — باز کنید و `AgyUnlock.app` را به پوشه `Applications` بکشید.
   > در اولین اجرا ممکن است Gatekeeper هشدار دهد: `System Settings → Privacy & Security → Open Anyway` یا در ترمینال اجرا کنید: `xattr -dr com.apple.quarantine /Applications/AgyUnlock.app`.
-- **لینوکس (x64):** `AgyUnlock-v*-linux-x64` — اجرا با `chmod +x AgyUnlock-v*-linux-x64 && ./AgyUnlock-v*-linux-x64`.
+- **لینوکس (x64):** `AgyUnlock-v*-linux-x64` (باینری استاتیک بدون وابستگی به glibc) — اجرا با `chmod +x AgyUnlock-v*-linux-x64 && ./AgyUnlock-v*-linux-x64`.
 
 تمام نسخه‌ها به‌صورت خودکار در GitHub Actions ساخته می‌شوند و همراه با هش SHA-256 و لینک VirusTotal منتشر می‌گردند.
 
@@ -42,7 +43,7 @@
 
 برای سرورهای SSH یا اجرای سریع در ترمینال. دستور به‌صورت خودکار آخرین نسخه را دانلود می‌کند:
 
-**لینوکس / مک‌اواس (bash / sh):**
+**لینوکس x64 (bash / sh):**
 
 </div>
 
@@ -52,7 +53,7 @@ curl -fsSL https://raw.githubusercontent.com/gryuser/agy-unlock-mini/main/instal
 
 <div dir="rtl">
 
-باز کردن رابط تعاملی ترمینال (TUI) با کلیدهای جهت‌نما:
+باز کردن رابط تعاملی ترمینال (TUI):
 
 </div>
 
@@ -62,7 +63,7 @@ agy-unlock
 
 <div dir="rtl">
 
-*(اگر `~/.local/bin` در `PATH` نیست، از `~/.local/bin/agy-unlock` استفاده کنید؛ کلیدها: `↑`/`↓` انتخاب، `Enter`/`Space` اجرا، `r` بروزرسانی، `q` خروج)*
+*(اگر `~/.local/bin` در `PATH` نیست، از `~/.local/bin/agy-unlock` استفاده کنید)*
 
 نصب و پچ فوری در یک دستور:
 
@@ -86,7 +87,17 @@ agy-unlock autopatch off     # غیرفعال‌سازی
 
 <div dir="rtl">
 
-*(از داخل منوی TUI نیز قابل تغییر است: `Auto-patch: ON/OFF`)*
+**پروکسی PAC انتخابی برای Google AI Studio API (اختیاری):**
+
+</div>
+
+```bash
+agy-unlock pac on            # فعال‌سازی سرور محلی PAC (پورت پیش‌فرض 20899)
+agy-unlock pac status        # نمایش وضعیت، دامنه‌ها و پروکسی
+agy-unlock pac off           # غیرفعال‌سازی و بازگردانی تنظیمات سیستم
+```
+
+<div dir="rtl">
 
 **ویندوز (PowerShell):**
 
@@ -104,31 +115,21 @@ irm https://raw.githubusercontent.com/gryuser/agy-unlock-mini/main/install.ps1 |
 
 ### پیش‌نیازها
 
-- Python 3.8+ (فقط کتابخانه استاندارد + `tkinter` برای رابط گرافیکی).
+- Go 1.26+ (و [Wails CLI v2](https://wails.io/) برای ساخت نسخه دسکتاپ GUI).
 - بسته بودن Antigravity / Agy هنگام پچ کردن (در غیر این صورت فایل در حال استفاده است).
 
-### اجرای رابط گرافیکی (GUI)
+### اجرای رابط گرافیکی و خط فرمان
 
 </div>
 
 ```bash
-python agy_unlock.py
-```
-
-<div dir="rtl">
-
-اجرا بدون آرگومان پنجره گرافیکی را باز می‌کند (در سرورهای بدون نمایشگر، خروجی `status` نمایش داده می‌شود). از ۵ زبان (`ru`, `en`, `fa`, `zh-Hans`, `zh-Hant`) و تم تیره / روشن پشتیبانی می‌کند.
-
-### دستورات خط فرمان (CLI)
-
-</div>
-
-```bash
-python agy_unlock.py status                 # نمایش باینری‌های پیدا شده و وضعیت پچ
-python agy_unlock.py patch                  # پچ کردن همه فایل‌های پیدا شده
-python agy_unlock.py unpatch                # بازگردانی پچ (inexigible -> ineligible)
-python agy_unlock.py run desktop            # پچ خودکار + اجرای Antigravity با پروکسی
-python agy_unlock.py run cli -- --help      # پچ خودکار + اجرای Agy CLI با پروکسی
+wails dev -tags desktop            # حالت توسعه GUI بومی (Windows / macOS)
+go run . status                    # نمایش باینری‌های پیدا شده و وضعیت پچ
+go run . patch                     # پچ کردن همه فایل‌های پیدا شده
+go run . unpatch                   # بازگردانی پچ (inexigible -> ineligible)
+go run . run desktop               # پچ خودکار + اجرای Antigravity با پروکسی
+go run . run cli -- --help         # پچ خودکار + اجرای Agy CLI با پروکسی
+go run . pac status                # وضعیت پروکسی PAC محلی
 ```
 
 <div dir="rtl">
@@ -138,31 +139,41 @@ python agy_unlock.py run cli -- --help      # پچ خودکار + اجرای Agy
 </div>
 
 ```bash
-python agy_unlock.py --port 8000 run desktop
-python agy_unlock.py --proxy http://127.0.0.1:8000 run desktop
-python agy_unlock.py --proxy-mode off run desktop
-python agy_unlock.py --no-proxy run desktop
+go run . --port 8000 run desktop
+go run . --proxy http://127.0.0.1:8000 run desktop
+go run . --proxy-mode off run desktop
+go run . --no-proxy run desktop
 ```
 
 <div dir="rtl">
 
-### ساخت فایل اجرایی تکی (PyInstaller)
+### ساخت محلی
 
 </div>
 
 ```bash
-pip install pyinstaller
-pyinstaller --noconfirm --clean --onefile --noconsole --name AgyUnlock --icon assets/app.ico --add-data "assets;assets" agy_unlock.py
+go install github.com/wailsapp/wails/v2/cmd/wails@v2.17.4
+
+# ویندوز x64 (خروجی: build/bin/AgyUnlock.exe)
+wails build -tags desktop -ldflags "-s -w" -o AgyUnlock.exe
+
+# مک‌اواس (arm64 / amd64، خروجی: build/bin/AgyUnlock.app)
+wails build -tags desktop -platform darwin/arm64 -ldflags "-s -w" -o AgyUnlock
+codesign --force --deep --sign - build/bin/AgyUnlock.app
+
+# لینوکس x64 (باینری استاتیک CLI/TUI)
+CGO_ENABLED=0 go build -ldflags "-s -w" -o dist/AgyUnlock .
 ```
 
 <div dir="rtl">
 
-### اجرای تست‌ها
+### بررسی و تست‌ها
 
 </div>
 
 ```bash
-python -m unittest discover -s tests -v
+go vet ./...
+go test -v -count=1 ./...
 ```
 
 <div dir="rtl">
@@ -171,7 +182,7 @@ python -m unittest discover -s tests -v
 
 ## حالت‌های پروکسی
 
-تنظیمات در فایل `agy_unlock_settings.json` ذخیره می‌شوند:
+تنظیمات در فایل `agy_unlock_settings.json` (و تنظیمات PAC در `agy_unlock_aistudio.json`) ذخیره می‌شوند:
 
 </div>
 
@@ -196,7 +207,7 @@ python -m unittest discover -s tests -v
 ## مک‌اواس و لینوکس
 
 - **مک‌اواس:** برنامه Antigravity را در `/Applications/Antigravity.app` و `~/Applications/Antigravity.app` و ابزار `agy` را در `~/.gemini/bin/agy`، `~/.local/bin/agy`، `~/bin/agy` یا `PATH` پیدا می‌کند. پس از تغییر باینری Mach-O، امضای ad-hoc به‌طور خودکار انجام می‌شود (`codesign --force --sign -`).
-- **لینوکس:** می‌توانید فایل باینری `AgyUnlock-*-linux-x64` یا `agy_unlock.py` را روی سرور کپی کرده و دستورات `status` / `patch` / `run cli -- ...` را اجرا کنید.
+- **لینوکس:** باینری استاتیک `AgyUnlock-*-linux-x64` (`CGO_ENABLED=0`) بدون نیاز به Python یا glibc روی هر سرور x64 اجرا می‌شود.
 
 ## افزونه VS Code
 
@@ -217,7 +228,7 @@ python -m unittest discover -s tests -v
 
 ## حذف (Uninstall)
 
-در صورت تمایل ابتدا پچ خودکار را غیرفعال کرده و پچ را برگردانید (`agy-unlock autopatch off && agy-unlock unpatch`) و سپس فایل‌ها را پاک کنید:
+در صورت تمایل ابتدا پچ خودکار و PAC را غیرفعال کرده و پچ را برگردانید (`agy-unlock autopatch off && agy-unlock pac off && agy-unlock unpatch`) و سپس فایل‌ها را پاک کنید:
 
 - **لینوکس / مک‌اواس:** `rm -rf ~/.local/bin/agy-unlock ~/.config/agy-unlock ~/Library/Application\ Support/AgyUnlock /Applications/AgyUnlock.app`
 - **ویندوز (PowerShell):** `Remove-Item -Recurse -Force "$env:LOCALAPPDATA\AgyUnlock"` *(و در صورت دانلود دستی، `AgyUnlock.exe` را پاک کنید)*
@@ -225,7 +236,7 @@ python -m unittest discover -s tests -v
 ## محدودیت‌ها
 
 - فقط فیلد `ineligible` پچ می‌شود.
-- پروکسی فقط از طریق متغیرهای `AG_LS_PROXY`، `HTTPS_PROXY` و `HTTP_PROXY` به پردازش فرزند منتقل می‌شود و تنظیمات سیستم یا فایل `hosts` تغییر نمی‌کند.
+- پروکسی فقط از طریق متغیرهای `AG_LS_PROXY`، `HTTPS_PROXY` و `HTTP_PROXY` به پردازش فرزند منتقل می‌شود (تنظیمات PAC سیستم تنها زمانی تغییر می‌کند که کاربر قابلیت اختیاری Google AI Studio PAC را فعال کند).
 - مسئولیت استفاده از این ابزار بر عهده کاربر است.
 
 </div>

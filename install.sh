@@ -4,38 +4,44 @@ set -eu
 REPO="gryuser/agy-unlock-mini"
 INSTALL_DIR="${AGY_UNLOCK_INSTALL_DIR:-$HOME/.local/bin}"
 BIN_PATH="$INSTALL_DIR/agy-unlock"
-mkdir -p "$INSTALL_DIR"
 
 OS="$(uname -s)"
 ARCH="$(uname -m)"
 
-installed_bin=0
-if [ "$OS" = "Linux" ] && { [ "$ARCH" = "x86_64" ] || [ "$ARCH" = "amd64" ]; }; then
-  URL="$(curl -fsSL "https://api.github.com/repos/$REPO/releases/latest" \
-    | grep -o 'https://[^"]*linux-x64"' | tr -d '"' | head -n 1 || true)"
-  if [ -n "$URL" ]; then
-    echo "Downloading $URL ..."
-    if curl -fL "$URL" -o "$BIN_PATH.tmp"; then
-      chmod +x "$BIN_PATH.tmp"
-      if "$BIN_PATH.tmp" --help >/dev/null 2>&1; then
-        mv -f "$BIN_PATH.tmp" "$BIN_PATH"
-        installed_bin=1
-      else
-        echo "Prebuilt binary is incompatible with this system glibc; falling back to agy_unlock.py..."
-        rm -f "$BIN_PATH.tmp"
-      fi
-    else
-      rm -f "$BIN_PATH.tmp"
-    fi
-  fi
+if [ "$OS" != "Linux" ] || { [ "$ARCH" != "x86_64" ] && [ "$ARCH" != "amd64" ]; }; then
+  echo "Error: unsupported OS/architecture ($OS/$ARCH)." >&2
+  echo "This installer downloads the static Linux x64 binary (CGO_ENABLED=0)." >&2
+  echo "For macOS (.dmg/.zip), Windows (.exe), or other builds, download from:" >&2
+  echo "  https://github.com/$REPO/releases/latest" >&2
+  exit 1
 fi
 
-if [ "$installed_bin" -eq 0 ]; then
-  echo "Downloading agy_unlock.py ..."
-  curl -fsSL "https://raw.githubusercontent.com/$REPO/main/agy_unlock.py" -o "$BIN_PATH.tmp"
-  mv -f "$BIN_PATH.tmp" "$BIN_PATH"
-  chmod +x "$BIN_PATH"
+mkdir -p "$INSTALL_DIR"
+
+URL="$(curl -fsSL "https://api.github.com/repos/$REPO/releases/latest" \
+  | grep -o 'https://[^"]*linux-x64"' | tr -d '"' | head -n 1 || true)"
+
+if [ -z "$URL" ]; then
+  echo "Error: could not find a linux-x64 binary in the latest release of $REPO." >&2
+  echo "Check https://github.com/$REPO/releases/latest" >&2
+  exit 1
 fi
+
+echo "Downloading $URL ..."
+if ! curl -fL "$URL" -o "$BIN_PATH.tmp"; then
+  rm -f "$BIN_PATH.tmp"
+  echo "Error: failed to download $URL" >&2
+  exit 1
+fi
+
+chmod +x "$BIN_PATH.tmp"
+if ! "$BIN_PATH.tmp" --help >/dev/null 2>&1; then
+  rm -f "$BIN_PATH.tmp"
+  echo "Error: downloaded binary failed self-check (--help)." >&2
+  exit 1
+fi
+
+mv -f "$BIN_PATH.tmp" "$BIN_PATH"
 
 echo "Installed: $BIN_PATH"
 case ":${PATH:-}:" in
@@ -48,6 +54,6 @@ if [ "$#" -gt 0 ]; then
 else
   "$BIN_PATH" status
   echo ""
-  echo "Open TUI:   $BIN_PATH"
+  echo "Open TUI:    $BIN_PATH"
   echo "Quick patch: $BIN_PATH patch"
 fi

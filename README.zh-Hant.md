@@ -12,14 +12,15 @@
   <b>繁體中文</b>
 </p>
 
-適用於 Antigravity 與 Agy CLI 的極簡本地工具。純 Python 編寫，無任何第三方相依套件，打包為**單一執行檔**。
+適用於 Antigravity 與 Agy CLI 的極簡原生工具，以 **Go + Wails v2** 重寫（零 Python / PyInstaller）。打包為**單一原生執行檔**，介面即時回應，支援 5 種語言（`ru`、`en`、`fa`、`zh-Hans`、`zh-Hant`）、深色／淺色主題，以及靜態連結的 Linux CLI/TUI 版本（`CGO_ENABLED=0`）。
 
-只做兩件事：
+功能一覽：
 
 1. 將 `language_server` 與 `agy` 二進位檔中的 protobuf 欄位 `ineligible` 替換為 `inexigible`（位元組長度完全相同，不破壞檔案且完全可逆）。
 2. 使用本地代理、系統代理或直接透過 VPN/TUN 啟動用戶端（預設偵測本地 Xray mixed 連接埠 `http://127.0.0.1:8000` 是否開啟）。
+3. 可選開啟 **Google AI Studio / Gemini API 本地選擇性 PAC 代理**（`pac on|off|status` 或 GUI 開關），僅代理所選 AI 網域，不影響其他流量。
 
-不連線任何第三方伺服器，不修改系統憑證、hosts 或全域設定，僅對目標二進位檔套用修補。
+不連線任何第三方伺服器，不安裝自訂憑證。
 
 ---
 
@@ -30,7 +31,7 @@
 - **Windows (x64)：** `AgyUnlock-v*-win64.exe` — 下載後雙擊執行（設定檔儲存於 `%LOCALAPPDATA%\AgyUnlock\agy_unlock_settings.json`）。
 - **macOS (Apple Silicon / Intel)：** `AgyUnlock-v*-macos-arm64.dmg` 或 `AgyUnlock-v*-macos-x64.dmg` — 開啟並將 `AgyUnlock.app` 拖入 `Applications`。
   > 首次開啟未簽章的開源應用程式時，macOS Gatekeeper 可能會提示：`系統設定 → 隱私權與安全性 → 仍要打開`，或執行 `xattr -dr com.apple.quarantine /Applications/AgyUnlock.app`。
-- **Linux (x64)：** `AgyUnlock-v*-linux-x64` — `chmod +x AgyUnlock-v*-linux-x64 && ./AgyUnlock-v*-linux-x64`。
+- **Linux (x64)：** `AgyUnlock-v*-linux-x64`（靜態二進位檔，無 glibc 相依）— `chmod +x AgyUnlock-v*-linux-x64 && ./AgyUnlock-v*-linux-x64`。
 
 所有版本皆透過 GitHub Actions 自動建置，並提供 SHA-256 雜湊值與 VirusTotal 連結。
 
@@ -40,7 +41,7 @@
 
 適用於 SSH 伺服器或終端機快速使用，指令會自動取得最新版本：
 
-**Linux / macOS (bash / sh)：**
+**Linux x64 (bash / sh)：**
 
 ```bash
 curl -fsSL https://raw.githubusercontent.com/gryuser/agy-unlock-mini/main/install.sh | sh
@@ -51,7 +52,7 @@ curl -fsSL https://raw.githubusercontent.com/gryuser/agy-unlock-mini/main/instal
 ```bash
 agy-unlock
 ```
-*（若 `~/.local/bin` 不在 `PATH` 中，請執行 `~/.local/bin/agy-unlock`；按鍵：`↑`/`↓` 選擇，`Enter`/`Space` 執行，`r` 重新整理，`q` 退出）*
+*（若 `~/.local/bin` 不在 `PATH` 中，請執行 `~/.local/bin/agy-unlock`）*
 
 一鍵安裝並立即套用修補：
 
@@ -66,7 +67,14 @@ agy-unlock autopatch on      # 開啟（Linux: systemd.path 或 cron；macOS: la
 agy-unlock autopatch status  # 查看狀態
 agy-unlock autopatch off     # 關閉
 ```
-*（亦可於 TUI 選單直接切換：`Auto-patch: ON/OFF`）*
+
+**Google AI Studio API 選擇性 PAC 代理（選用）：**
+
+```bash
+agy-unlock pac on            # 啟動本地 PAC 服務（預設連接埠 20899）
+agy-unlock pac status        # 查看狀態、網域與目標代理
+agy-unlock pac off           # 關閉並還原系統原有 PAC 設定
+```
 
 **Windows (PowerShell)：**
 
@@ -80,54 +88,58 @@ irm https://raw.githubusercontent.com/gryuser/agy-unlock-mini/main/install.ps1 |
 
 ### 需求
 
-- Python 3.8+（僅使用標準函式庫，GUI 需要 `tkinter`）。
+- Go 1.26+（建置桌面 GUI 需安裝 [Wails CLI v2](https://wails.io/)）。
 - 套用修補前請先關閉 Antigravity / Agy（否則檔案會被鎖定）。
 
-### 啟動圖形介面 (GUI)
+### 啟動 GUI 與 CLI
 
 ```bash
-python agy_unlock.py
-```
-
-無參數執行時會開啟桌面視窗（無圖形介面的伺服器會自動輸出 `status`）。支援 5 種語言（`ru`、`en`、`fa`、`zh-Hans`、`zh-Hant`）以及深色／淺色主題。
-
-### 命令列 (CLI)
-
-```bash
-python agy_unlock.py status                 # 顯示偵測到的二進位檔與修補狀態
-python agy_unlock.py patch                  # 修補所有偵測到的目標
-python agy_unlock.py unpatch                # 還原修補 (inexigible -> ineligible)
-python agy_unlock.py run desktop            # 自動修補 + 透過代理啟動 Antigravity
-python agy_unlock.py run cli -- --help      # 自動修補 + 透過代理啟動 Agy CLI
+wails dev -tags desktop            # 原生 GUI 開發模式（Windows / macOS）
+go run . status                    # 顯示偵測到的二進位檔與修補狀態
+go run . patch                     # 修補所有偵測到的目標
+go run . unpatch                   # 還原修補 (inexigible -> ineligible)
+go run . run desktop               # 自動修補 + 透過代理啟動 Antigravity
+go run . run cli -- --help         # 自動修補 + 透過代理啟動 Agy CLI
+go run . pac status                # 查看本地 AI Studio PAC 代理狀態
 ```
 
 命令列覆寫代理設定：
 
 ```bash
-python agy_unlock.py --port 8000 run desktop
-python agy_unlock.py --proxy http://127.0.0.1:8000 run desktop
-python agy_unlock.py --proxy-mode off run desktop
-python agy_unlock.py --no-proxy run desktop
+go run . --port 8000 run desktop
+go run . --proxy http://127.0.0.1:8000 run desktop
+go run . --proxy-mode off run desktop
+go run . --no-proxy run desktop
 ```
 
-### 本地打包單一執行檔 (PyInstaller)
+### 本地建置
 
 ```bash
-pip install pyinstaller
-pyinstaller --noconfirm --clean --onefile --noconsole --name AgyUnlock --icon assets/app.ico --add-data "assets;assets" agy_unlock.py
+go install github.com/wailsapp/wails/v2/cmd/wails@v2.17.4
+
+# Windows x64（輸出：build/bin/AgyUnlock.exe）
+wails build -tags desktop -ldflags "-s -w" -o AgyUnlock.exe
+
+# macOS（arm64 / amd64，輸出：build/bin/AgyUnlock.app）
+wails build -tags desktop -platform darwin/arm64 -ldflags "-s -w" -o AgyUnlock
+codesign --force --deep --sign - build/bin/AgyUnlock.app
+
+# Linux x64（靜態 CLI/TUI 二進位檔）
+CGO_ENABLED=0 go build -ldflags "-s -w" -o dist/AgyUnlock .
 ```
 
-### 執行測試
+### 檢查與測試
 
 ```bash
-python -m unittest discover -s tests -v
+go vet ./...
+go test -v -count=1 ./...
 ```
 
 ---
 
 ## 代理模式
 
-設定儲存於 `agy_unlock_settings.json`：
+設定儲存於 `agy_unlock_settings.json`（PAC 設定儲存於同目錄的 `agy_unlock_aistudio.json`）：
 
 ```json
 {
@@ -148,7 +160,7 @@ python -m unittest discover -s tests -v
 ## macOS 與 Linux
 
 - **macOS：** 自動搜尋 `/Applications/Antigravity.app`、`~/Applications/Antigravity.app` 以及 `~/.gemini/bin/agy`、`~/.local/bin/agy`、`~/bin/agy` 或 `PATH`。修改 Mach-O 後會自動進行 ad-hoc 重新簽章（`codesign --force --sign -`）。
-- **Linux：** 可將 `AgyUnlock-*-linux-x64` 或 `agy_unlock.py` 複製到伺服器並執行 `status` / `patch` / `run cli -- ...`。若 `agy` 為符號連結，會自動解析並修補實際檔案。
+- **Linux：** 靜態二進位檔 `AgyUnlock-*-linux-x64`（`CGO_ENABLED=0`）無需 Python 或 glibc 相依即可執行。若 `agy` 為符號連結，會自動解析並修補實際檔案。
 
 ## VS Code
 
@@ -165,7 +177,7 @@ Antigravity VS Code 擴充功能（`google.google-antigravity-*` / `google.antig
 
 ## 解除安裝 (Uninstall)
 
-如需關閉自動修補並還原請先執行 `agy-unlock autopatch off && agy-unlock unpatch`，再刪除檔案：
+如需關閉自動修補、PAC 並還原請先執行 `agy-unlock autopatch off && agy-unlock pac off && agy-unlock unpatch`，再刪除檔案：
 
 - **Linux / macOS：** `rm -rf ~/.local/bin/agy-unlock ~/.config/agy-unlock ~/Library/Application\ Support/AgyUnlock /Applications/AgyUnlock.app`
 - **Windows (PowerShell)：** `Remove-Item -Recurse -Force "$env:LOCALAPPDATA\AgyUnlock"` *（若手動下載，一併刪除 `AgyUnlock.exe`）*
@@ -173,5 +185,5 @@ Antigravity VS Code 擴充功能（`google.google-antigravity-*` / `google.antig
 ## 說明與限制
 
 - 僅修補 `ineligible` 欄位。
-- 代理僅透過 `AG_LS_PROXY`、`HTTPS_PROXY`、`HTTP_PROXY` 傳遞給子處理程序，不會修改系統環境變數或 `hosts`。
+- 代理僅透過 `AG_LS_PROXY`、`HTTPS_PROXY`、`HTTP_PROXY` 傳遞給子處理程序（僅當使用者主動開啟選用的 Google AI Studio PAC 時才會修改系統 PAC 位址）。
 - 繞過 Google 地區／帳號檢查之相關風險與責任由使用者自行承擔。

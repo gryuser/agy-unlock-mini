@@ -12,14 +12,15 @@
   <a href="README.zh-Hant.md">繁體中文</a>
 </p>
 
-Минимальное локальное приложение для Antigravity и Agy CLI. Строгий Python без сторонних зависимостей, собирается в **один исполняемый файл**.
+Минимальное нативное приложение для Antigravity и Agy CLI на **Go + Wails v2** (без Python и PyInstaller). Собирается в **один нативный бинарник** с мгновенным интерфейсом, 5 языками (`ru`, `en`, `fa`, `zh-Hans`, `zh-Hant`), тёмной / светлой темой и статической Linux CLI/TUI-сборкой (`CGO_ENABLED=0`).
 
-Делает ровно две вещи:
+Что делает:
 
 1. В бинарниках `language_server` и `agy` заменяет protobuf-поле `ineligible` на `inexigible` (та же длина, поэтому файл не ломается и всё обратимо).
 2. Запускает клиент с локальным прокси, системным прокси или напрямую через VPN/TUN (по умолчанию ищет локальный Xray mixed на `http://127.0.0.1:8000`, если порт открыт).
+3. Опционально поднимает локальный **выборочный PAC-прокси для Google AI Studio / Gemini API** (`pac on|off|status` или переключатель в GUI) — направляет через прокси только выбранные домены, не трогая остальной трафик.
 
-Никаких сторонних серверов, лицензий, групп, сертификатов и системных настроек. Все изменения — только в указанных бинарниках.
+Никаких сторонних серверов, лицензий, групп и сертификатов.
 
 ---
 
@@ -30,7 +31,7 @@
 - **Windows (x64):** `AgyUnlock-v*-win64.exe` — скачать и запустить двойным кликом (настройки `agy_unlock_settings.json` сохраняются в `%LOCALAPPDATA%\AgyUnlock`).
 - **macOS (Apple Silicon / Intel):** `AgyUnlock-v*-macos-arm64.dmg` или `AgyUnlock-v*-macos-x64.dmg` — открыть и перенести `AgyUnlock.app` в `Applications`.
   > При первом запуске неподписанного open-source приложения macOS может показать предупреждение Gatekeeper: `System Settings → Privacy & Security → Open Anyway` или `xattr -dr com.apple.quarantine /Applications/AgyUnlock.app`.
-- **Linux (x64):** `AgyUnlock-v*-linux-x64` — `chmod +x AgyUnlock-v*-linux-x64 && ./AgyUnlock-v*-linux-x64`.
+- **Linux (x64):** `AgyUnlock-v*-linux-x64` (статический бинарник, без зависимостей от glibc) — `chmod +x AgyUnlock-v*-linux-x64 && ./AgyUnlock-v*-linux-x64`.
 
 Все релизы собираются автоматически через GitHub Actions с публикацией SHA-256 контрольных сумм и ссылок VirusTotal.
 
@@ -40,18 +41,18 @@
 
 Для сервера по SSH или быстрого запуска из терминала. Команда сама скачает последнюю версию:
 
-**Linux / macOS (bash / sh):**
+**Linux x64 (bash / sh):**
 
 ```bash
 curl -fsSL https://raw.githubusercontent.com/gryuser/agy-unlock-mini/main/install.sh | sh
 ```
 
-Открыть интерактивное меню (TUI) в терминале со стрелками:
+Открыть интерактивное меню (TUI) в терминале:
 
 ```bash
 agy-unlock
 ```
-*(если `~/.local/bin` ещё не в `PATH`, используй `~/.local/bin/agy-unlock`; управление: `↑`/`↓` — выбор, `Enter`/`Пробел` — действие, `r` — обновить, `q` — выход)*
+*(если `~/.local/bin` ещё не в `PATH`, используй `~/.local/bin/agy-unlock`)*
 
 Установить и сразу пропатчить одной командой (без TUI):
 
@@ -66,7 +67,14 @@ agy-unlock autopatch on      # включить (Linux: systemd.path или cron
 agy-unlock autopatch status  # проверить статус
 agy-unlock autopatch off     # выключить
 ```
-*(также переключается прямо в TUI-меню: `Auto-patch: ON/OFF`)*
+
+**Выборочный PAC-прокси для Google AI Studio API (опционально):**
+
+```bash
+agy-unlock pac on            # включить локальный PAC-сервер (по умолчанию порт 20899)
+agy-unlock pac status        # проверить статус, домены и прокси
+agy-unlock pac off           # выключить и вернуть системные настройки PAC
+```
 
 **Windows (PowerShell):**
 
@@ -80,56 +88,58 @@ irm https://raw.githubusercontent.com/gryuser/agy-unlock-mini/main/install.ps1 |
 
 ### Требования
 
-- Python 3.8+ (только стандартная библиотека + `tkinter` для GUI).
+- Go 1.26+ (для сборки desktop GUI дополнительно [Wails CLI v2](https://wails.io/)).
 - Закрытый Antigravity / Agy на момент патча (иначе файл занят).
 
-### Запуск GUI (одной командой)
+### Запуск GUI и CLI
 
 ```bash
-python agy_unlock.py
-```
-
-При запуске без аргументов открывается строгое окно приложения (если доступен `tkinter` и графическая сессия; на headless-сервере выводится `status`). Поддерживаются 5 языков (`ru`, `en`, `fa`, `zh-Hans`, `zh-Hant`) и тёмная / светлая темы.
-
-### CLI-команды
-
-```bash
-python agy_unlock.py status                 # показать найденные бинарники и состояние
-python agy_unlock.py patch                  # пропатчить всё найденное
-python agy_unlock.py unpatch                # откатить патч (inexigible -> ineligible)
-python agy_unlock.py run desktop            # автопатч + запуск Antigravity с прокси
-python agy_unlock.py run cli -- --help      # автопатч + запуск Agy CLI с прокси
+wails dev -tags desktop            # dev-режим нативного GUI (Windows / macOS)
+go run . status                    # показать найденные бинарники и состояние
+go run . patch                     # пропатчить всё найденное
+go run . unpatch                   # откатить патч (inexigible -> ineligible)
+go run . run desktop               # автопатч + запуск Antigravity с прокси
+go run . run cli -- --help         # автопатч + запуск Agy CLI с прокси
+go run . pac status                # статус локального PAC-прокси AI Studio
 ```
 
 Переопределение прокси из командной строки:
 
 ```bash
-python agy_unlock.py --port 8000 run desktop
-python agy_unlock.py --proxy http://127.0.0.1:8000 run desktop
-python agy_unlock.py --proxy-mode off run desktop
-python agy_unlock.py --no-proxy run desktop
+go run . --port 8000 run desktop
+go run . --proxy http://127.0.0.1:8000 run desktop
+go run . --proxy-mode off run desktop
+go run . --no-proxy run desktop
 ```
 
-### Сборка 1-файлового приложения локально (PyInstaller)
+### Локальная сборка
 
 ```bash
-pip install pyinstaller
-pyinstaller --noconfirm --clean --onefile --noconsole --name AgyUnlock --icon assets/app.ico --add-data "assets;assets" agy_unlock.py
+go install github.com/wailsapp/wails/v2/cmd/wails@v2.17.4
+
+# Windows x64 (выход: build/bin/AgyUnlock.exe)
+wails build -tags desktop -ldflags "-s -w" -o AgyUnlock.exe
+
+# macOS (arm64 / amd64, выход: build/bin/AgyUnlock.app)
+wails build -tags desktop -platform darwin/arm64 -ldflags "-s -w" -o AgyUnlock
+codesign --force --deep --sign - build/bin/AgyUnlock.app
+
+# Linux x64 (статический CLI/TUI бинарник)
+CGO_ENABLED=0 go build -ldflags "-s -w" -o dist/AgyUnlock .
 ```
 
-Готовый файл появится в `dist/AgyUnlock.exe`.
-
-### Тесты
+### Тесты и проверка
 
 ```bash
-python -m unittest discover -s tests -v
+go vet ./...
+go test -v -count=1 ./...
 ```
 
 ---
 
 ## Режимы прокси
 
-Настройки хранятся в `agy_unlock_settings.json`:
+Настройки хранятся в `agy_unlock_settings.json` (настройки PAC — в `agy_unlock_aistudio.json` рядом с ним):
 
 ```json
 {
@@ -150,7 +160,7 @@ python -m unittest discover -s tests -v
 ## macOS и Linux
 
 - **macOS:** Antigravity ищется в `/Applications/Antigravity.app` и `~/Applications/Antigravity.app`, `agy` — в `~/.gemini/bin/agy`, `~/.local/bin/agy`, `~/bin/agy` или `PATH`. После правки Mach-O бинарника подпись становится невалидной, поэтому утилита автоматически переподписывает его ad-hoc (`codesign --force --sign -`).
-- **Linux:** можно скопировать один бинарник `AgyUnlock-*-linux-x64` или `agy_unlock.py` на сервер и запускать `status` / `patch` / `run cli -- ...`. Если `agy` — симлинк, патчится реальный файл (`resolve`).
+- **Linux:** один статический бинарник `AgyUnlock-*-linux-x64` (`CGO_ENABLED=0`) работает на любом x64-сервере без Python и зависимостей от glibc. Если `agy` — симлинк, патчится реальный файл (`resolve`).
 
 ## VS Code
 
@@ -167,7 +177,7 @@ python -m unittest discover -s tests -v
 
 ## Удаление (Uninstall)
 
-Сначала при желании выключи автопатч и откати патч (`agy-unlock autopatch off && agy-unlock unpatch`), затем удали файлы:
+Сначала при желании выключи автопатч, PAC и откати патч (`agy-unlock autopatch off && agy-unlock pac off && agy-unlock unpatch`), затем удали файлы:
 
 - **Linux / macOS:** `rm -rf ~/.local/bin/agy-unlock ~/.config/agy-unlock ~/Library/Application\ Support/AgyUnlock /Applications/AgyUnlock.app`
 - **Windows (PowerShell):** `Remove-Item -Recurse -Force "$env:LOCALAPPDATA\AgyUnlock"` *(и удали `AgyUnlock.exe`, если скачивал вручную)*
@@ -175,5 +185,5 @@ python -m unittest discover -s tests -v
 ## Ограничения
 
 - Патчится только поле `ineligible` (главный обход проверки аккаунта).
-- Прокси передаётся через переменные окружения `AG_LS_PROXY`, `HTTPS_PROXY`, `HTTP_PROXY` только дочернему процессу. Системные переменные и `hosts` не меняются.
+- Прокси передаётся через переменные окружения `AG_LS_PROXY`, `HTTPS_PROXY`, `HTTP_PROXY` только дочернему процессу (системный AutoConfigURL меняется только если пользователь сам включит опциональный Google AI Studio PAC).
 - Утилита не проверяет юридические последствия обхода проверки региона/аккаунта Google — это ответственность пользователя.

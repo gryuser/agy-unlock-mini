@@ -1,7 +1,10 @@
 __pycache__/
 *.pyc
-build/
-dist/
+build/bin/
+/dist/
+frontend/wailsjs/
 *.spec
+*.exe.old
 agy_unlock_settings.json
+agy_unlock_aistudio.json
 assets/*.icns
