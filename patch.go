@@ -373,12 +373,24 @@ func atomicReplaceBytes(path string, oldBytes, newBytes []byte) (int, bool, erro
 	}
 
 	// macOS fallback: elevate privileges via osascript to replace protected bundle files.
+	// Probe write access in the parent directory FIRST so TCC App Management never leaves the target deleted.
+	qPath := shellQuote(path)
+	qDir := shellQuote(filepath.Dir(path))
+	qTmp := shellQuote(tmpPath)
 	adminCmd := fmt.Sprintf(
-		"chmod u+w %s 2>/dev/null || true; cp -p %s %s && rm -f %s",
-		shellQuote(path),
-		shellQuote(tmpPath),
-		shellQuote(path),
-		shellQuote(tmpPath),
+		"PROBE=%s/.agy-write-test-$$; "+
+			"if ! (touch \"$PROBE\" && rm -f \"$PROBE\") 2>/dev/null; then "+
+			"echo 'TCC_APP_MANAGEMENT_DENIED: enable AgyUnlock in System Settings -> Privacy & Security -> App Management'; exit 13; "+
+			"fi; "+
+			"chflags nouchg %s %s 2>/dev/null || true; "+
+			"chmod u+w %s %s 2>/dev/null || true; "+
+			"STAGE=%s/.agy-stage-$$; "+
+			"{ cp -p %s \"$STAGE\" && mv -f \"$STAGE\" %s && rm -f %s; RC=$?; rm -f \"$STAGE\"; exit $RC; }",
+		qDir,
+		qPath, qDir,
+		qPath, qDir,
+		qDir,
+		qTmp, qPath, qTmp,
 	)
 	ok, msg := MacOSRunAdmin(adminCmd)
 	if ok {
@@ -425,23 +437,28 @@ func ensureMacOSSignature(path string) (string, error) {
 		qPath := shellQuote(path)
 		qDir := shellQuote(filepath.Dir(path))
 		qCodesign := shellQuote(codesign)
-		// Sign a writable copy in /tmp so codesign never hits bundle write/immutable-flag restrictions,
-		// then copy it back over the target (matching original permissions).
+		// Probe write access FIRST (never unlink/overwrite inside a TCC-blocked .app bundle),
+		// then sign a writable copy in /tmp and swap atomically via same-dir rename.
 		adminCmd := fmt.Sprintf(
-			"chflags nouchg %s %s 2>/dev/null || true; "+
+			"PROBE=%s/.agy-write-test-$$; "+
+				"if ! (touch \"$PROBE\" && rm -f \"$PROBE\") 2>/dev/null; then "+
+				"echo 'TCC_APP_MANAGEMENT_DENIED: enable AgyUnlock in System Settings -> Privacy & Security -> App Management'; exit 13; "+
+				"fi; "+
+				"chflags nouchg %s %s 2>/dev/null || true; "+
 				"chmod u+w %s %s 2>/dev/null || true; "+
 				"xattr -d com.apple.quarantine %s 2>/dev/null || true; "+
-				"if ! %s --force --sign - %s 2>/dev/null; then "+
 				"TMP=$(mktemp /tmp/agy-sign.XXXXXX) && "+
-				"{ cp -p %s \"$TMP\" && chmod u+w \"$TMP\" && (xattr -cr \"$TMP\" 2>/dev/null || true) && %s --force --sign - \"$TMP\" && cp -pf \"$TMP\" %s; RC=$?; rm -f \"$TMP\"; exit $RC; }; "+
-				"fi",
+				"STAGE=%s/.agy-sign-stage-$$ && "+
+				"{ cp -p %s \"$TMP\" && chmod u+w \"$TMP\" && (xattr -cr \"$TMP\" 2>/dev/null || true) && "+
+				"%s --force --sign - \"$TMP\" && cp -p \"$TMP\" \"$STAGE\" && mv -f \"$STAGE\" %s; "+
+				"RC=$?; rm -f \"$TMP\" \"$STAGE\"; exit $RC; }",
+			qDir,
 			qPath, qDir,
 			qPath, qDir,
+			qPath,
+			qDir,
 			qPath,
 			qCodesign, qPath,
-			qPath,
-			qCodesign,
-			qPath,
 		)
 		ok, adminErr := MacOSRunAdmin(adminCmd)
 		if ok {
