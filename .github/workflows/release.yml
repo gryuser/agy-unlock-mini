@@ -204,11 +204,34 @@ jobs:
           ZIP_PATH="${OUT_DIR}/${ZIP_NAME}"
 
           DMG_STAGE="${RUNNER_TEMP}/dmg_stage_${MATRIX_ARCH}"
-          rm -rf "$DMG_STAGE"
+          rm -rf "$DMG_STAGE" "$DMG_PATH"
           mkdir -p "$DMG_STAGE"
           ditto build/bin/AgyUnlock.app "${DMG_STAGE}/AgyUnlock.app"
-          ln -s /Applications "${DMG_STAGE}/Applications"
-          hdiutil create -volname "AgyUnlock" -srcfolder "$DMG_STAGE" -ov -format UDZO "$DMG_PATH"
+          if command -v brew >/dev/null 2>&1; then
+            brew install create-dmg || true
+          fi
+          if command -v create-dmg >/dev/null 2>&1; then
+            create-dmg \
+              --volname "Antigravity Unlocker App" \
+              --volicon "build/bin/AgyUnlock.app/Contents/Resources/iconfile.icns" \
+              --background "assets/dmg-bg.png" \
+              --window-pos 200 140 \
+              --window-size 660 400 \
+              --icon-size 108 \
+              --text-size 13 \
+              --icon "AgyUnlock.app" 185 226 \
+              --hide-extension "AgyUnlock.app" \
+              --app-drop-link 475 226 \
+              --no-internet-enable \
+              "$DMG_PATH" \
+              "$DMG_STAGE" || {
+                ln -sf /Applications "${DMG_STAGE}/Applications"
+                hdiutil create -volname "Antigravity Unlocker App" -srcfolder "$DMG_STAGE" -ov -format UDZO "$DMG_PATH"
+              }
+          else
+            ln -s /Applications "${DMG_STAGE}/Applications"
+            hdiutil create -volname "Antigravity Unlocker App" -srcfolder "$DMG_STAGE" -ov -format UDZO "$DMG_PATH"
+          fi
           ditto -c -k --sequesterRsrc --keepParent build/bin/AgyUnlock.app "$ZIP_PATH"
 
           DMG_SHA="$(shasum -a 256 "$DMG_PATH" | awk '{print $1}')"
