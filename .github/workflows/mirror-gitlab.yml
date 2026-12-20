@@ -44,7 +44,7 @@ jobs:
           EOF
           chmod 700 "$ASKPASS"
           GIT_TERMINAL_PROMPT=0 GIT_ASKPASS="$ASKPASS" git push "https://${GITLAB_REPO}" \
-            "HEAD:refs/heads/main" --force
+            "HEAD:refs/heads/main"
           GIT_TERMINAL_PROMPT=0 GIT_ASKPASS="$ASKPASS" git push "https://${GITLAB_REPO}" \
-            --tags --force
+            --tags
           echo "Mirrored main and tags to https://${GITLAB_REPO}"
