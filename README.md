@@ -1,8 +1,8 @@
 <p align="center">
-  <img src="assets/app.png" width="112" height="112" alt="Antigravity Unlock App" />
+  <img src="assets/app.png" width="112" height="112" alt="Antigravity Unlocker App" />
 </p>
 
-<h1 align="center">Antigravity Unlock App</h1>
+<h1 align="center">Antigravity Unlocker App</h1>
 
 <p align="center">
   <b>Русский</b> |
