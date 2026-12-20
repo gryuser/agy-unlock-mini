@@ -403,10 +403,42 @@ func atomicReplaceBytes(path string, oldBytes, newBytes []byte) (int, bool, erro
 	return 0, true, errors.New(msg)
 }
 
+func enclosingAppBundle(path string) string {
+	dir := filepath.Dir(path)
+	for {
+		if strings.HasSuffix(dir, ".app") {
+			return dir
+		}
+		parent := filepath.Dir(dir)
+		if parent == dir {
+			return ""
+		}
+		dir = parent
+	}
+}
+
+func clearMacOSQuarantineBundle(path string) {
+	if runtime.GOOS != "darwin" {
+		return
+	}
+	bundle := enclosingAppBundle(path)
+	if bundle == "" {
+		return
+	}
+	xattr, err := exec.LookPath("xattr")
+	if err != nil {
+		return
+	}
+	ctx, cancel := context.WithTimeout(context.Background(), 15*time.Second)
+	defer cancel()
+	_ = exec.CommandContext(ctx, xattr, "-dr", "com.apple.quarantine", bundle).Run()
+}
+
 func ensureMacOSSignature(path string) (string, error) {
 	if runtime.GOOS != "darwin" {
 		return "", nil
 	}
+	clearMacOSQuarantineBundle(path)
 	codesign, err := exec.LookPath("codesign")
 	if err != nil {
 		return "codesign_missing", nil
