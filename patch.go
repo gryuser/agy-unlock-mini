@@ -422,11 +422,26 @@ func ensureMacOSSignature(path string) (string, error) {
 	if strings.Contains(low, "write permissions") ||
 		strings.Contains(low, "permission denied") ||
 		strings.Contains(low, "operation not permitted") {
+		qPath := shellQuote(path)
+		qDir := shellQuote(filepath.Dir(path))
+		qCodesign := shellQuote(codesign)
+		// Sign a writable copy in /tmp so codesign never hits bundle write/immutable-flag restrictions,
+		// then copy it back over the target (matching original permissions).
 		adminCmd := fmt.Sprintf(
-			"chmod u+w %s 2>/dev/null || true; %s --force --sign - %s",
-			shellQuote(path),
-			shellQuote(codesign),
-			shellQuote(path),
+			"chflags nouchg %s %s 2>/dev/null || true; "+
+				"chmod u+w %s %s 2>/dev/null || true; "+
+				"xattr -d com.apple.quarantine %s 2>/dev/null || true; "+
+				"if ! %s --force --sign - %s 2>/dev/null; then "+
+				"TMP=$(mktemp /tmp/agy-sign.XXXXXX) && "+
+				"{ cp -p %s \"$TMP\" && chmod u+w \"$TMP\" && (xattr -cr \"$TMP\" 2>/dev/null || true) && %s --force --sign - \"$TMP\" && cp -pf \"$TMP\" %s; RC=$?; rm -f \"$TMP\"; exit $RC; }; "+
+				"fi",
+			qPath, qDir,
+			qPath, qDir,
+			qPath,
+			qCodesign, qPath,
+			qPath,
+			qCodesign,
+			qPath,
 		)
 		ok, adminErr := MacOSRunAdmin(adminCmd)
 		if ok {
