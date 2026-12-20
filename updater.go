@@ -376,9 +376,9 @@ func RunSelfUpdate(onProgress func(string)) (updated bool, shouldExit bool, msg 
 			return false, false, fmt.Sprintf("failed to replace binary: %v", err)
 		}
 		notify("restarting:" + tag)
-		relaunch := exec.Command(curExe)
+		relaunch := exec.Command("powershell", "-NoProfile", "-WindowStyle", "Hidden", "-Command", "Start-Sleep -Milliseconds 1200; Start-Process -FilePath $env:AGY_RELAUNCH_EXE")
 		relaunch.Dir = filepath.Dir(curExe)
-		relaunch.Env = cleanChildEnv()
+		relaunch.Env = append(cleanChildEnv(), "AGY_RELAUNCH_EXE="+curExe)
 		relaunch.Stdin = nil
 		relaunch.Stdout = nil
 		relaunch.Stderr = nil
@@ -469,9 +469,11 @@ func RunSelfUpdate(onProgress func(string)) (updated bool, shouldExit bool, msg 
 		cancelXattr()
 
 		notify("restarting:" + tag)
-		relaunch := exec.Command("open", "-n", appPath)
+		relaunch := exec.Command("sh", "-c", `sleep 1.2 && open -n "$1"`, "_", appPath)
 		configureDetachedCmd(relaunch)
-		_ = relaunch.Start()
+		if err := relaunch.Start(); err == nil && relaunch.Process != nil {
+			_ = relaunch.Process.Release()
+		}
 		return true, true, fmt.Sprintf("restarting to %s", tag)
 
 	default:
