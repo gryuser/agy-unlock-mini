@@ -13,7 +13,7 @@ import (
 
 const (
 	AppName            = "Antigravity Unlocker App"
-	AppVersion         = "2.0.2"
+	AppVersion         = "2.0.3"
 	GitHubRepo         = "gryuser/antigravity-unlock-app"
 	FieldFrom          = "ineligible"
 	FieldTo            = "inexigible"
