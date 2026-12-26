@@ -163,6 +163,18 @@ func AutoPatchEnable(targets []Target) (bool, string) {
 			watchPaths = append(watchPaths, p)
 		}
 	}
+	if home, err := os.UserHomeDir(); err == nil && home != "" {
+		for _, binRoot := range remoteServerBinRoots(home) {
+			if !isDir(binRoot) {
+				continue
+			}
+			rp := resolvePath(binRoot)
+			if _, ok := seen[rp]; !ok {
+				seen[rp] = struct{}{}
+				watchPaths = append(watchPaths, rp)
+			}
+		}
+	}
 	sort.Strings(watchPaths)
 
 	unitDir := systemdUserDir()

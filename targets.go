@@ -149,6 +149,50 @@ func sortedLanguageServerFiles(dir string, skipTemp bool) []string {
 	return names
 }
 
+func remoteServerBinRoots(home string) []string {
+	if home == "" {
+		return nil
+	}
+	return []string{
+		filepath.Join(home, ".antigravity-hub-server", "bin"),
+		filepath.Join(home, ".antigravity-server", "bin"),
+	}
+}
+
+func scanRemoteServerBins(home string, out *[]Target, seen map[string]struct{}) {
+	for _, binRoot := range remoteServerBinRoots(home) {
+		if !isDir(binRoot) {
+			continue
+		}
+		for _, name := range sortedLanguageServerFiles(binRoot, true) {
+			addTarget(out, seen, "language_server", name, filepath.Join(binRoot, name))
+		}
+		entries, err := os.ReadDir(binRoot)
+		if err != nil {
+			continue
+		}
+		var subDirs []string
+		for _, e := range entries {
+			if e.IsDir() {
+				subDirs = append(subDirs, e.Name())
+			}
+		}
+		sort.Strings(subDirs)
+		for _, sub := range subDirs {
+			verDir := filepath.Join(binRoot, sub)
+			for _, name := range sortedLanguageServerFiles(verDir, true) {
+				addTarget(out, seen, "language_server", name, filepath.Join(verDir, name))
+			}
+			extBin := filepath.Join(verDir, "extensions", "antigravity", "bin")
+			if isDir(extBin) {
+				for _, name := range sortedLanguageServerFiles(extBin, true) {
+					addTarget(out, seen, "language_server", name, filepath.Join(extBin, name))
+				}
+			}
+		}
+	}
+}
+
 // DiscoverTargets locates language_server and agy binaries matching agy_unlock.py.
 func DiscoverTargets(antigravityDir, languageServer, agy string) []Target {
 	out := []Target{}
@@ -189,6 +233,12 @@ func DiscoverTargets(antigravityDir, languageServer, agy string) []Target {
 		if !explicitMode && agy == "" {
 			addTarget(&out, seen, "agy", "agy.exe", filepath.Join(base, "agy.exe"))
 			addTarget(&out, seen, "agy", "agy", filepath.Join(base, "agy"))
+		}
+	}
+
+	if !explicitMode && languageServer == "" && runtime.GOOS == "linux" {
+		if home, err := os.UserHomeDir(); err == nil && home != "" {
+			scanRemoteServerBins(home, &out, seen)
 		}
 	}
 

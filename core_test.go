@@ -529,3 +529,39 @@ func TestParseAndCompareSemver(t *testing.T) {
 		}
 	}
 }
+
+func TestScanRemoteServerBins(t *testing.T) {
+	home := t.TempDir()
+
+	hubBin := filepath.Join(home, ".antigravity-hub-server", "bin", "2.43.1-x64", "language_server")
+	srvBin := filepath.Join(home, ".antigravity-server", "bin", "abc123", "extensions", "antigravity", "bin", "language_server_linux_x64")
+	tmpIgnored := filepath.Join(home, ".antigravity-hub-server", "bin", "2.43.1-x64", "language_server.agy-tmp")
+	otherIgnored := filepath.Join(home, ".antigravity-hub-server", "bin", "2.43.1-x64", "node")
+
+	for _, p := range []string{hubBin, srvBin, tmpIgnored, otherIgnored} {
+		if err := os.MkdirAll(filepath.Dir(p), 0o755); err != nil {
+			t.Fatalf("MkdirAll(%s): %v", p, err)
+		}
+		if err := os.WriteFile(p, []byte{0x7f, 'E', 'L', 'F'}, 0o755); err != nil {
+			t.Fatalf("WriteFile(%s): %v", p, err)
+		}
+	}
+
+	var out []Target
+	seen := make(map[string]struct{})
+	scanRemoteServerBins(home, &out, seen)
+
+	if len(out) != 2 {
+		t.Fatalf("scanRemoteServerBins found %d targets (%+v), want 2", len(out), out)
+	}
+	gotPaths := map[string]bool{}
+	for _, tgt := range out {
+		if tgt.Kind != "language_server" {
+			t.Errorf("unexpected target kind %q for %s", tgt.Kind, tgt.Path)
+		}
+		gotPaths[tgt.Path] = true
+	}
+	if !gotPaths[hubBin] || !gotPaths[srvBin] {
+		t.Fatalf("scanRemoteServerBins missing expected binaries: got=%v want=[%s %s]", gotPaths, hubBin, srvBin)
+	}
+}
